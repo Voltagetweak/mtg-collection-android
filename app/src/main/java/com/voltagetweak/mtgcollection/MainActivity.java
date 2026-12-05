@@ -470,7 +470,7 @@ public final class MainActivity extends Activity {
     }
     private Button marketButton(JSONObject meta,String set,String number){
         String link=marketLink(meta,set,number);
-        Button b=compactButton(link!=null?"Cardmarket ↗":"Exact printing ↗",()->openMarket(meta,set,number));
+        Button b=compactButton(link!=null?"Cardmarket":"Scryfall",()->openMarket(meta,set,number));
         b.setContentDescription((link!=null?"Open Cardmarket listing for ":"Open Scryfall exact printing for ")+set.toUpperCase(Locale.ROOT)+" "+number);
         b.setTextSize(12);b.setTextColor(accent);b.setFocusable(false);return b;
     }
