@@ -18,6 +18,8 @@ android {
     buildTypes { release { minifyEnabled false } }
 }
 dependencies {
+    // Align transitive Kotlin libraries to prevent duplicate JVM classes.
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
     implementation 'androidx.core:core:1.15.0'
     implementation 'com.google.mlkit:text-recognition:16.0.1'
     testImplementation 'junit:junit:4.13.2'
