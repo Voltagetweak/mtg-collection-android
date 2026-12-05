@@ -1,0 +1,35 @@
+name: Android build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      MTG_PUBLIC_KEY: ${{ vars.MTG_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Check public configuration
+        run: |
+          if [[ ! "$MTG_PUBLIC_KEY" =~ ^sb_publishable_[A-Za-z0-9_-]+$ ]]; then
+            echo "Set the MTG_PUBLIC_KEY repository variable to the public client key."
+            exit 1
+          fi
+      - name: Compile and test
+        run: gradle --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mtg-0.2-unsigned-release
+          path: app/build/outputs/apk/release/*unsigned.apk
+          if-no-files-found: error
