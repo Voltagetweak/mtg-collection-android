@@ -184,7 +184,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();resumed=true;updateScreenshotProtection();UpdateAlerts.configure(this);if(online){checkUpdatesInBackground();maybeOfferNotifiedUpdate();}if(online&&!busy&&!externalRequest&&getWindow().getDecorView().hasWindowFocus())refresh(false);}
     @Override protected void onPause(){resumed=false;updateScreenshotProtection();super.onPause();}
     @Override protected void onStop(){super.onStop();resumed=false;if(offline){clearPrivate();showLogin();}}
-    @Override protected void onDestroy(){generation++;if(sessionPrompt!=null)sessionPrompt.cancel();timer.removeCallbacksAndMessages(null);images.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){if(toolsDialog!=null)toolsDialog.dismiss();generation++;if(sessionPrompt!=null)sessionPrompt.cancel();timer.removeCallbacksAndMessages(null);images.shutdownNow();super.onDestroy();}
     private void purgePhotos(){File dir=new File(getCacheDir(),"scan");File[] files=dir.listFiles();if(files!=null)for(File f:files)f.delete();}
     private int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
     private TextView text(String value,int size,int color){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setPadding(0,dp(4),0,dp(4));return t;}
@@ -412,8 +412,8 @@ public final class MainActivity extends Activity {
             toggle.setThumbTintList(new android.content.res.ColorStateList(states,new int[]{accent,0xffb6c0b7}));
             toggle.setTrackTintList(new android.content.res.ColorStateList(states,new int[]{blend(panel,accent,.55f),0xff57635a}));
             row.addView(toggle,new LinearLayout.LayoutParams(-2,-2));
-            toggle.setOnClickListener(v->{toggle.setChecked(checked);toolAction(sheet,action);});
-            row.setOnClickListener(v->toolAction(sheet,action));
+            Runnable changeSetting=()->{if("privacy".equals(glyph)&&!busy){action.run();toggle.setChecked(privacyMode);note.setText(privacyMode?"Screenshots blocked":"Screenshots allowed");}else{toggle.setChecked(checked);toolAction(sheet,action);}};
+            toggle.setOnClickListener(v->changeSetting.run());row.setOnClickListener(v->changeSetting.run());
         }else{
             if(!danger){TextView arrow=text("›",22,accent);arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);row.addView(arrow);}
             row.setOnClickListener(v->toolAction(sheet,action));
@@ -450,7 +450,7 @@ public final class MainActivity extends Activity {
         if(toolsDialog!=null&&toolsDialog.isShowing())return;
         Dialog sheet=new Dialog(this);toolsDialog=sheet;sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout body=column();body.setBackground(sheetBackground());body.setPadding(dp(16),dp(10),dp(16),dp(12));
-        View handle=new View(this);handle.setBackground(round(blend(panel,accent,.45f),blend(panel,accent,.45f)));LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(dp(36),dp(4));hp.gravity=Gravity.CENTER_HORIZONTAL;hp.bottomMargin=dp(10);body.addView(handle,hp);
+        
         LinearLayout header=horizontal();header.setGravity(Gravity.CENTER_VERTICAL);LinearLayout headings=column();header.addView(headings,new LinearLayout.LayoutParams(0,-2,1));
         TextView title=boldText("Collection tools",22,0xfff4f7f1);title.setPadding(0,0,0,0);headings.addView(title);TextView subtitle=text(online?"Manage your collection and app":"Offline collection · read-only",13,0xffb7c8b9);headings.addView(subtitle);
         Button close=compactButton("Close",sheet::dismiss);close.setTextSize(12);header.addView(close,new LinearLayout.LayoutParams(dp(64),dp(44)));body.addView(header);
@@ -458,9 +458,9 @@ public final class MainActivity extends Activity {
         if(online){
             toolSection(sections,"COLLECTION");LinearLayout collection=toolGroup(sections);
             toolRow(collection,sheet,"sync","Sync collection","Get the latest cloud changes",null,false,()->refresh(true));
-            toolRow(collection,sheet,"price","Update prices","Refresh current market values",null,false,this::refreshPrices);
+            if(current!=null)toolRow(collection,sheet,"price","Update prices","Refresh current market values",null,false,this::refreshPrices);
             toolRow(collection,sheet,"import","Import deck or backup","Forge deck or saved backup",null,false,this::pickImport);
-            toolRow(collection,sheet,"export","Export backup","Save a full copy of your decks",null,false,this::exportBackup);
+            if(current!=null)toolRow(collection,sheet,"export","Export backup","Save the selected deck and its collection data",null,false,this::exportBackup);
             toolRow(collection,sheet,"offline","Save offline copy","Encrypted, read-only access",null,false,this::saveOffline);
         }
         toolSection(sections,"SECURITY");LinearLayout security=toolGroup(sections);
