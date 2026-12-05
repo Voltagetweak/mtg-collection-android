@@ -24,7 +24,8 @@ import javax.net.ssl.HttpsURLConnection;
 public final class MainActivity extends Activity {
     static final int IMPORT=100,SCAN=101,EXPORT=102,UPDATE_PERMISSION=103;
     private final Api api=new Api();
-    private final ExecutorService worker=Executors.newSingleThreadExecutor(), images=Executors.newFixedThreadPool(2);
+    private static final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private final ExecutorService images=Executors.newFixedThreadPool(2);
     private final Handler timer=new Handler(Looper.getMainLooper());
     private final android.util.LruCache<String,Bitmap> artCache=new android.util.LruCache<String,Bitmap>(16*1024*1024){protected int sizeOf(String k,Bitmap b){return b.getAllocationByteCount();}};
     private final Map<String,JSONObject> prints=new HashMap<>();
@@ -47,11 +48,10 @@ public final class MainActivity extends Activity {
     }
     private void fingerprintLogin(){
         if(busy||online||offline||!sessionVault.exists())return;
-        busy=true;int token=generation;info("Unlock your saved session…");
-        try{sessionPrompt=sessionVault.unlock(this,sessionVault.read(),new SessionVault.Result(){
+        run("Reading saved session…",sessionVault::read,sealed->{busy=true;int token=generation;info("Unlock your saved session…");sessionPrompt=sessionVault.unlock(this,sealed,new SessionVault.Result(){
             public void success(String saved){if(token!=generation||isFinishing()||isDestroyed())return;busy=false;sessionPrompt=null;run("Restoring secure session…",()->{api.restore(sessionVault,saved);return api.decks();},d->{decks=d;online=true;offline=false;chooseFirst();showCollection();refreshPrices();});}
             public void fail(String reason){if(token!=generation||isFinishing()||isDestroyed())return;busy=false;sessionPrompt=null;info(reason);}
-        });}catch(Exception e){busy=false;info("Saved session unavailable. Sign in with password and authenticator.");}
+        });});
     }
     private void forgetLogin(){
         if(busy)return;
@@ -127,7 +127,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();resumed=true;updateScreenshotProtection();if(online&&!busy&&!externalRequest&&getWindow().getDecorView().hasWindowFocus())refresh(false);}
     @Override protected void onPause(){resumed=false;updateScreenshotProtection();super.onPause();}
     @Override protected void onStop(){super.onStop();resumed=false;if(offline){clearPrivate();showLogin();}}
-    @Override protected void onDestroy(){generation++;if(sessionPrompt!=null)sessionPrompt.cancel();timer.removeCallbacksAndMessages(null);worker.shutdownNow();images.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){generation++;if(sessionPrompt!=null)sessionPrompt.cancel();timer.removeCallbacksAndMessages(null);images.shutdownNow();super.onDestroy();}
     private void purgePhotos(){File dir=new File(getCacheDir(),"scan");File[] files=dir.listFiles();if(files!=null)for(File f:files)f.delete();}
     private int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
     private TextView text(String value,int size,int color){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setPadding(0,dp(4),0,dp(4));return t;}
