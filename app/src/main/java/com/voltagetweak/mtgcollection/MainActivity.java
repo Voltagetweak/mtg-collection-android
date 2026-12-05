@@ -133,9 +133,9 @@ public final class MainActivity extends Activity {
         run("Verifying update…",()->{Updates.verify(this,file,version);return file;},verified->{if(!resumed||!online){info("Update ready; reopen the update checker to install.");return;}Uri uri=FileProvider.getUriForFile(this,BuildConfig.APPLICATION_ID+".photos",verified);Intent i=new Intent(Intent.ACTION_VIEW);i.setDataAndType(uri,"application/vnd.android.package-archive");i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);i.setClipData(ClipData.newRawUri("verified update",uri));try{startActivity(i);info("Confirm the update in Android.");}catch(Exception e){error("Installer unavailable",e);}});
     }
 
-    private boolean collectionVisible=false,privacyMode=false;
+    private boolean collectionVisible=false,privacyMode=false,loginVisible=false,passwordEntered=false;
     private final Set<AlertDialog> openDialogs=new HashSet<>();
-    private boolean secureScreen(){return !resumed||!collectionVisible||privacyMode;}
+    private boolean secureScreen(){return !resumed||privacyMode||(!collectionVisible&&(!loginVisible||passwordEntered));}
     private void protect(Window w){if(w==null)return;if(secureScreen())w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);else w.clearFlags(WindowManager.LayoutParams.FLAG_SECURE);}
     private void updateScreenshotProtection(){protect(getWindow());Iterator<AlertDialog> it=openDialogs.iterator();while(it.hasNext()){AlertDialog d=it.next();if(!d.isShowing())it.remove();else protect(d.getWindow());}}
     private void showProtectedDialog(AlertDialog d){protect(d.getWindow());d.show();openDialogs.add(d);updateScreenshotProtection();}
@@ -196,9 +196,80 @@ public final class MainActivity extends Activity {
     private void info(String s){if(status!=null)status.setText(s);}
     private void error(String title,Exception e){if(isFinishing())return;String m=e.getMessage();if(m==null)m="Operation failed";new PrivacyDialogBuilder().setTitle(title).setMessage(m).setPositiveButton("OK",null).show();}
     private <T> void run(String message,Work<T> task,Done<T> done){if(isFinishing())return;if(busy){info("An operation is in progress. Try again when it finishes.");return;}busy=true;int token=generation;info(message);worker.execute(()->{try{T result=task.get();runOnUiThread(()->{if(token!=generation||isFinishing())return;busy=false;try{done.done(result);}catch(Exception e){info("Action failed");error("Action failed",e);}});}catch(Exception e){runOnUiThread(()->{if(token!=generation||isFinishing())return;busy=false;if(e instanceof Api.AuthRequired){clearPrivate();showLogin();info(e.getMessage());}else{info("Not completed — retry when ready");error("Action failed",e);}});}});}
-    private void clearPrivate(){availableUpdate=null;checkingUpdates=false;lastUpdateCheck=0;openUpdateRequested=false;updateButton=null;pendingUpdate=null;pendingVersion=null;collectionVisible=false;updateScreenshotProtection();generation++;busy=false;online=false;offline=false;current=null;decks=new JSONArray();prints.clear();artCache.evictAll();query="";mode="All";shopping=false;displayedDeck="";list=null;adapter=null;marketAt="";offlineAt="";rate=Double.NaN;bg=0xff111815;panel=0xff223229;accent=0xffb5e0a3;}
-    private void showLogin(){collectionVisible=false;updateScreenshotProtection();base(true);heading("MTG Collection Manager");root.addView(text(BuildConfig.VERSION_NAME+" · private Android edition",14,accent));status=text("Sign in with your existing collection account.",14,0xffc3cec4);root.addView(status);if(sessionVault.exists()){root.addView(button("Sign in with fingerprint",this::fingerprintLogin));root.addView(button("Forget saved login",this::forgetLogin));}EditText email=input("Email",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS),pass=input("Password",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);root.addView(email);root.addView(pass);root.addView(button("Sign in",()->{String address=email.getText().toString().trim(),password=pass.getText().toString();if(address.isEmpty()||password.isEmpty()){info("Enter your email and password.");return;}pass.setText("");run("Signing in…",()->{sessionVault.delete();return api.signIn(address,password);},f->{factor=f;showMfa();});}));if(vault.exists()){root.addView(button("Unlock offline copy",()->{if(busy)return;busy=true;vault.open(new OfflineVault.Result(){public void success(String s){busy=false;try{JSONObject snap=new JSONObject(s);decks=snap.getJSONArray("decks");offlineAt=snap.getString("saved_at");offline=true;online=false;chooseFirst();showCollection();}catch(Exception e){error("Offline copy invalid",e);}}public void fail(String s){busy=false;info(s);}});}));root.addView(button("Delete offline copy",()->new PrivacyDialogBuilder().setMessage("Delete the saved copy on this phone? Your online collection stays intact.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->{vault.delete();showLogin();}).show()));}root.addView(text("No registration here. Set up your account and authenticator in the existing website first. Fingerprint login is optional. A saved refresh token is encrypted on this phone; passwords and authenticator secrets are never stored.",13,0xffaeb9b0));}
-    private void showMfa(){collectionVisible=false;updateScreenshotProtection();base(true);heading("Authenticator verification");status=text("Enter the six-digit code from your existing authenticator.",15,0xffc3cec4);root.addView(status);EditText otp=input("Six-digit code",InputType.TYPE_CLASS_NUMBER);otp.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});root.addView(otp);root.addView(button("Verify",()->{String code=otp.getText().toString().trim();if(!code.matches("[0-9]{6}")){info("Enter all six digits.");return;}otp.setText("");run("Verifying…",()->{api.verify(factor,code);return api.decks();},d->{decks=d;online=true;offline=false;chooseFirst();showCollection();refreshPrices();});}));root.addView(button("Cancel",()->{signOutLocal();}));}
+    private void clearPrivate(){availableUpdate=null;checkingUpdates=false;lastUpdateCheck=0;openUpdateRequested=false;updateButton=null;pendingUpdate=null;pendingVersion=null;collectionVisible=false;loginVisible=false;passwordEntered=false;updateScreenshotProtection();generation++;busy=false;online=false;offline=false;current=null;decks=new JSONArray();prints.clear();artCache.evictAll();query="";mode="All";shopping=false;displayedDeck="";list=null;adapter=null;marketAt="";offlineAt="";rate=Double.NaN;bg=0xff111815;panel=0xff223229;accent=0xffb5e0a3;}
+    private TextView loginText(String value,int size,int color,boolean bold){
+        TextView t=text(value,size,color);t.setGravity(Gravity.CENTER);if(bold)t.setTypeface(null,Typeface.BOLD);return t;
+    }
+    private void loginSpace(LinearLayout parent,int height){parent.addView(new View(this),new LinearLayout.LayoutParams(-1,dp(height)));}
+    private Button loginButton(String label,Runnable action,boolean primary){
+        Button b=button(label,action);b.setTextSize(15);b.setMinHeight(dp(52));b.setMinimumHeight(dp(52));
+        b.setBackground(round(primary?accent:panel,primary?accent:blend(panel,accent,.36f)));
+        b.setTextColor(primary?0xff16251a:0xffe8f1e6);b.setTypeface(null,primary?Typeface.BOLD:Typeface.NORMAL);return b;
+    }
+    private EditText loginField(LinearLayout parent,String label,String hint,int type){
+        TextView l=text(label,13,0xffd6e4d5);parent.addView(l);EditText field=input(hint,type);
+        field.setBackground(round(bg,blend(panel,accent,.35f)));field.setPadding(dp(12),dp(10),dp(12),dp(10));field.setTextSize(16);
+        parent.addView(field,new LinearLayout.LayoutParams(-1,-2));return field;
+    }
+    private void showLogin(){
+        // Block captures until the previous screen has been replaced.
+        collectionVisible=false;loginVisible=false;passwordEntered=false;updateScreenshotProtection();
+        bg=0xff111e17;panel=0xff1c3024;accent=0xffb5e0a3;
+        base(true);root.setPadding(dp(22),dp(20),dp(22),dp(18));root.setGravity(Gravity.CENTER_HORIZONTAL);
+        root.setFocusableInTouchMode(true);root.requestFocus();
+        LinearLayout content=column();int available=getResources().getConfiguration().screenWidthDp-44;
+        root.addView(content,new LinearLayout.LayoutParams(dp(Math.max(1,Math.min(400,available))),-2));
+        content.setGravity(Gravity.CENTER_HORIZONTAL);
+        loginSpace(content,12);
+        ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.app_icon);logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);content.addView(logo,new LinearLayout.LayoutParams(dp(88),dp(88)));
+        loginSpace(content,6);
+        content.addView(loginText("MTG COLLECTION",12,accent,true));
+        content.addView(loginText("Welcome back",30,0xfff4f7f1,true));
+        content.addView(loginText("Your decks. Your cards. Your collection.",14,0xffb7c8b9,false));
+        loginSpace(content,18);
+        LinearLayout card=column();card.setPadding(dp(16),dp(14),dp(16),dp(14));card.setBackground(round(panel,blend(panel,accent,.25f)));content.addView(card,new LinearLayout.LayoutParams(-1,-2));
+        boolean remembered=sessionVault.exists();
+        card.addView(text(remembered?"Unlock your collection":"Sign in to your collection",19,0xfff4f7f1));
+        status=text(remembered?"Use your fingerprint to continue.":"Sign in with your existing account.",13,0xffb7c8b9);card.addView(status);
+        if(remembered)card.addView(loginButton("Sign in with fingerprint",this::fingerprintLogin,true));
+        LinearLayout credentials=column();
+        EditText email=loginField(credentials,"Email address","Email",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        email.setAutofillHints(View.AUTOFILL_HINT_EMAIL_ADDRESS);
+        loginSpace(credentials,6);
+        EditText pass=loginField(credentials,"Password","Password",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        pass.setAutofillHints(View.AUTOFILL_HINT_PASSWORD);
+        pass.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int start,int count,int after){}
+            public void onTextChanged(CharSequence s,int start,int before,int count){passwordEntered=s.length()>0;updateScreenshotProtection();}
+            public void afterTextChanged(Editable e){}
+        });
+        loginSpace(credentials,8);
+        credentials.addView(loginButton("Sign in",()->{
+            if(busy)return;String address=email.getText().toString().trim(),password=pass.getText().toString();
+            if(address.isEmpty()||password.isEmpty()){info("Enter your email and password.");return;}
+            pass.setText("");run("Signing in…",()->{sessionVault.delete();return api.signIn(address,password);},f->{factor=f;showMfa();});
+        },!remembered));
+        if(remembered){
+            Button fallback=loginButton("Use email and password",()->{},false);
+            credentials.setVisibility(View.GONE);card.addView(fallback);
+            fallback.setOnClickListener(v->{if(busy)return;boolean open=credentials.getVisibility()==View.VISIBLE;if(open){pass.setText("");credentials.setVisibility(View.GONE);fallback.setText("Use email and password");}else{credentials.setVisibility(View.VISIBLE);fallback.setText("Hide password login");}});
+        }
+        card.addView(credentials,new LinearLayout.LayoutParams(-1,-2));
+        if(remembered){Button forget=loginButton("Forget saved login",this::forgetLogin,false);forget.setTextSize(13);card.addView(forget);}
+        if(vault.exists()){
+            loginSpace(content,12);LinearLayout offlineCard=column();offlineCard.setPadding(dp(12),dp(8),dp(12),dp(8));offlineCard.setBackground(round(panel,blend(panel,accent,.25f)));content.addView(offlineCard,new LinearLayout.LayoutParams(-1,-2));
+            offlineCard.addView(text("Offline collection",16,0xffe8f1e6));
+            offlineCard.addView(loginButton("Unlock offline copy",()->{if(busy)return;busy=true;vault.open(new OfflineVault.Result(){public void success(String s){busy=false;try{JSONObject snap=new JSONObject(s);decks=snap.getJSONArray("decks");offlineAt=snap.getString("saved_at");offline=true;online=false;chooseFirst();showCollection();}catch(Exception e){error("Offline copy invalid",e);}}public void fail(String s){busy=false;info(s);}});},false));
+            offlineCard.addView(loginButton("Delete offline copy",()->new PrivacyDialogBuilder().setMessage("Delete the saved copy on this phone? Your online collection stays intact.").setNegativeButton("Cancel",null).setPositiveButton("Delete",(d,w)->{vault.delete();showLogin();}).show(),false));
+        }
+        loginSpace(content,14);
+        content.addView(loginText("PRIVATE COLLECTION  •  ENCRYPTED LOGIN",11,accent,true));
+        content.addView(loginText("Version "+BuildConfig.VERSION_NAME+"  ·  Two-factor authentication",12,0xffb7c8b9,false));
+        content.addView(loginText("Set up your account in the web app. Passwords and authenticator secrets are never stored.",12,0xffb7c8b9,false));
+        loginVisible=true;updateScreenshotProtection();
+    }
+    private void showMfa(){collectionVisible=false;loginVisible=false;passwordEntered=false;updateScreenshotProtection();base(true);heading("Authenticator verification");status=text("Enter the six-digit code from your existing authenticator.",15,0xffc3cec4);root.addView(status);EditText otp=input("Six-digit code",InputType.TYPE_CLASS_NUMBER);otp.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});root.addView(otp);root.addView(button("Verify",()->{String code=otp.getText().toString().trim();if(!code.matches("[0-9]{6}")){info("Enter all six digits.");return;}otp.setText("");run("Verifying…",()->{api.verify(factor,code);return api.decks();},d->{decks=d;online=true;offline=false;chooseFirst();showCollection();refreshPrices();});}));root.addView(button("Cancel",()->{signOutLocal();}));}
     private void chooseFirst(){current=decks.optJSONObject(0);}
     private void adopt(JSONArray data){String id=current==null?"":current.optString("id");decks=data;current=null;for(int i=0;i<data.length();i++){JSONObject d=data.optJSONObject(i);if(d!=null&&d.optString("id").equals(id)){current=d;break;}}if(current==null)chooseFirst();}
     private void replaceDeck(JSONObject row){for(int i=0;i<decks.length();i++)if(decks.optJSONObject(i).optString("id").equals(row.optString("id"))){try{decks.put(i,row);}catch(Exception ignored){}current=row;return;}decks.put(row);current=row;}
@@ -233,7 +304,7 @@ public final class MainActivity extends Activity {
         String deckId=current==null?"":current.optString("id");
         int anchor=list!=null&&deckId.equals(displayedDeck)?list.getFirstVisiblePosition():0;
         displayedDeck=deckId;
-        applyTheme();base(false);root.setPadding(dp(10),dp(5),dp(10),dp(5));collectionVisible=true;updateScreenshotProtection();
+        loginVisible=false;passwordEntered=false;applyTheme();base(false);root.setPadding(dp(10),dp(5),dp(10),dp(5));collectionVisible=true;updateScreenshotProtection();
         root.setFocusableInTouchMode(true);root.requestFocus();
         LinearLayout top=horizontal();top.setGravity(Gravity.CENTER_VERTICAL);
         TextView brand=boldText("MTG Collection",19,0xfff3f5f1);top.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
