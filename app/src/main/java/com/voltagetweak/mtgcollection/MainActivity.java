@@ -155,7 +155,8 @@ public final class MainActivity extends Activity {
     private AbsListView list;
     private LinearLayout dashboard;
     private TextView marketValue,ownedValue,missingValue,spentValue,pricingNote;
-    private boolean gridView=true,shopping=false,showValues=true;
+    private boolean gridView=true,showValues=true;
+    private String revealPurchased="";
     private String displayedDeck="";
     private String themeName="";
     private String sortMode="Deck order";
@@ -167,10 +168,8 @@ public final class MainActivity extends Activity {
         Button b=button(title,r);b.setTextSize(13);b.setMinHeight(dp(44));b.setMinimumHeight(dp(44));b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(5),dp(3),dp(5),dp(3));b.setSingleLine(true);b.setEllipsize(android.text.TextUtils.TruncateAt.END);return b;
     }
     private void toggleView(){if(busy){info("Wait for the current sync, then switch view.");return;}gridView=!gridView;getPreferences(MODE_PRIVATE).edit().putBoolean("grid_view",gridView).apply();showCollection();}
-    private void toggleShopping(){if(busy){info("Wait for the current sync, then switch mode.");return;}shopping=!shopping;if(list!=null)list.setSelection(0);showCollection();}
     private void quickOwnership(JSONObject card){
         if(!online||current==null||busy){info("Wait for sync before changing ownership.");return;}
-        if(shopping){startPurchase(card,Collections.emptyList());return;}
         if(card.optInt("qty")!=1){details(card);return;}
         try{String key=DeckLogic.key(card,0);savePatch(Api.obj(key,!state().optBoolean(key)),false);}catch(Exception e){error("Ownership not saved",e);}
     }
@@ -182,6 +181,15 @@ public final class MainActivity extends Activity {
     private final Runnable tick=new Runnable(){public void run(){if(resumed&&online&&!busy&&!externalRequest&&getWindow().getDecorView().hasWindowFocus()){maybeOfferNotifiedUpdate();refresh(false);}timer.postDelayed(this,20000);}};
     interface Work<T>{T get()throws Exception;} interface Done<T>{void done(T value)throws Exception;}
     @Override public void onCreate(Bundle b){super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);privacyMode=getSharedPreferences("privacy",MODE_PRIVATE).getBoolean("block_collection_screenshots",false);gridView=getPreferences(MODE_PRIVATE).getBoolean("grid_view",true);showValues=getPreferences(MODE_PRIVATE).getBoolean("show_values",getResources().getConfiguration().screenHeightDp>=850);vault=new OfflineVault(this);sessionVault=new SessionVault(this);purgePhotos();showLogin();UpdateAlerts.configure(this);receiveUpdateIntent(getIntent());timer.postDelayed(tick,20000);}
+    @Override @SuppressWarnings("deprecation") public void onBackPressed(){
+        if(busy){info("An operation is in progress. Please finish it first.");return;}
+        if(collectionVisible){
+            if(!query.isEmpty()||!"All".equals(mode)){query="";mode="All";if(list!=null)list.setSelection(0);showCollection();return;}
+            new PrivacyDialogBuilder().setTitle("Leave collection?").setMessage("Your saved collection stays intact.").setNegativeButton("Stay",null).setPositiveButton("Leave",(d,w)->moveTaskToBack(true)).show();return;
+        }
+        if(!loginVisible){signOutLocal();return;}
+        super.onBackPressed();
+    }
     @Override protected void onResume(){super.onResume();resumed=true;updateScreenshotProtection();UpdateAlerts.configure(this);if(online){checkUpdatesInBackground();maybeOfferNotifiedUpdate();}if(online&&!busy&&!externalRequest&&getWindow().getDecorView().hasWindowFocus())refresh(false);}
     @Override protected void onPause(){resumed=false;updateScreenshotProtection();super.onPause();}
     @Override protected void onStop(){super.onStop();resumed=false;if(offline){clearPrivate();showLogin();}}
@@ -198,7 +206,7 @@ public final class MainActivity extends Activity {
     private void info(String s){if(status!=null)status.setText(s);}
     private void error(String title,Exception e){if(isFinishing())return;String m=e.getMessage();if(m==null)m="Operation failed";new PrivacyDialogBuilder().setTitle(title).setMessage(m).setPositiveButton("OK",null).show();}
     private <T> void run(String message,Work<T> task,Done<T> done){if(isFinishing())return;if(busy){info("An operation is in progress. Try again when it finishes.");return;}busy=true;int token=generation;info(message);worker.execute(()->{try{T result=task.get();runOnUiThread(()->{if(token!=generation||isFinishing())return;busy=false;try{done.done(result);}catch(Exception e){info("Action failed");error("Action failed",e);}});}catch(Exception e){runOnUiThread(()->{if(token!=generation||isFinishing())return;busy=false;if(e instanceof Api.AuthRequired){clearPrivate();showLogin();info(e.getMessage());}else{info("Not completed — retry when ready");error("Action failed",e);}});}});}
-    private void clearPrivate(){if(toolsDialog!=null)toolsDialog.dismiss();availableUpdate=null;checkingUpdates=false;lastUpdateCheck=0;openUpdateRequested=false;updateButton=null;pendingUpdate=null;pendingVersion=null;collectionVisible=false;loginVisible=false;passwordEntered=false;updateScreenshotProtection();generation++;busy=false;online=false;offline=false;current=null;decks=new JSONArray();prints.clear();artCache.evictAll();query="";mode="All";shopping=false;displayedDeck="";list=null;adapter=null;marketAt="";offlineAt="";rate=Double.NaN;bg=0xff111815;panel=0xff223229;accent=0xffb5e0a3;}
+    private void clearPrivate(){if(toolsDialog!=null)toolsDialog.dismiss();availableUpdate=null;checkingUpdates=false;lastUpdateCheck=0;openUpdateRequested=false;updateButton=null;pendingUpdate=null;pendingVersion=null;collectionVisible=false;loginVisible=false;passwordEntered=false;updateScreenshotProtection();generation++;busy=false;online=false;offline=false;current=null;decks=new JSONArray();prints.clear();artCache.evictAll();query="";mode="All";revealPurchased="";displayedDeck="";list=null;adapter=null;marketAt="";offlineAt="";rate=Double.NaN;bg=0xff111815;panel=0xff223229;accent=0xffb5e0a3;}
     private TextView loginText(String value,int size,int color,boolean bold){
         TextView t=text(value,size,color);t.setGravity(Gravity.CENTER);if(bold)t.setTypeface(null,Typeface.BOLD);return t;
     }
@@ -283,7 +291,7 @@ public final class MainActivity extends Activity {
     private JSONObject printing(JSONObject c,int i){return prints.get(DeckLogic.printKey(actual(c,i)));}
     private String currency(double n){return String.format(Locale.UK,"%,.2f %s",Double.isFinite(rate)?n*rate:n,Double.isFinite(rate)?"NOK":"EUR");}
     private double price(JSONObject p,JSONObject v){if(p==null)return Double.NaN;JSONObject prices=p.optJSONObject("prices");if(prices==null)return Double.NaN;String f=v.optString("finish","unspecified");if(f.equals("unspecified")){JSONArray finishes=p.optJSONArray("finishes");f=finishes!=null&&finishes.toString().contains("\"nonfoil\"")?"nonfoil":finishes!=null&&finishes.toString().contains("\"foil\"")?"foil":"etched";}return prices.optDouble(f.equals("nonfoil")?"eur":"eur_"+f,Double.NaN);}
-    private String art(JSONObject p){if(p==null)return null;JSONObject a=p.optJSONObject("image_uris");if(a==null&&p.optJSONArray("card_faces")!=null){JSONObject face=p.optJSONArray("card_faces").optJSONObject(0);a=face==null?null:face.optJSONObject("image_uris");}return a==null?null:a.optString(gridView&&!shopping?"normal":"small",a.optString("small",null));}
+    private String art(JSONObject p){if(p==null)return null;JSONObject a=p.optJSONObject("image_uris");if(a==null&&p.optJSONArray("card_faces")!=null){JSONObject face=p.optJSONArray("card_faces").optJSONObject(0);a=face==null?null:face.optJSONObject("image_uris");}return a==null?null:a.optString(gridView?"normal":"small",a.optString("small",null));}
     private static int blend(int a,int b,float amount){return Color.rgb(Math.round(Color.red(a)*(1-amount)+Color.red(b)*amount),Math.round(Color.green(a)*(1-amount)+Color.green(b)*amount),Math.round(Color.blue(a)*(1-amount)+Color.blue(b)*amount));}
     private void applyTheme(){
         bg=0xff111815;panel=0xff223229;accent=0xffb5e0a3;themeName="";
@@ -320,21 +328,22 @@ public final class MainActivity extends Activity {
         themeText=text(themeName,11,accent);themeText.setPadding(0,0,0,0);root.addView(themeText);themeText.setVisibility(themeName.isEmpty()?View.GONE:View.VISIBLE);
         summary=boldText("",14,0xfff3f5f1);summary.setPadding(0,dp(2),0,dp(2));root.addView(summary);
         collectionProgress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);collectionProgress.setMax(1000);collectionProgress.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));collectionProgress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(blend(bg,accent,.16f)));LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(-1,dp(6));pp.setMargins(0,0,0,dp(3));root.addView(collectionProgress,pp);
-        Button values=compactButton("Collection value",()->{if(busy){info("Wait for sync before changing the dashboard.");return;}showValues=!showValues;getPreferences(MODE_PRIVATE).edit().putBoolean("show_values",showValues).apply();showCollection();});values.setText(showValues&&!shopping?"Hide value":"Value");values.setContentDescription(showValues&&!shopping?"Hide collection value":"Show collection value");values.setVisibility(shopping?View.GONE:View.VISIBLE);
-        dashboard=column();LinearLayout metrics1=horizontal(),metrics2=horizontal();marketValue=metric(metrics1,"Deck market value");ownedValue=metric(metrics1,"Owned market value");missingValue=metric(metrics2,"Estimated remaining");spentValue=metric(metrics2,"Actual spent");dashboard.addView(metrics1);dashboard.addView(metrics2);pricingNote=text("",11,0xffbbc8bc);dashboard.addView(pricingNote);ScrollView metricsScroll=new ScrollView(this);metricsScroll.setFillViewport(false);metricsScroll.addView(dashboard);int maxDashboard=dp(Math.min(210,Math.max(100,getResources().getConfiguration().screenHeightDp*.26f)));root.addView(metricsScroll,new LinearLayout.LayoutParams(-1,maxDashboard));metricsScroll.setVisibility(showValues&&!shopping&&current!=null?View.VISIBLE:View.GONE);
-        LinearLayout actions=horizontal();half(actions,compactButton("Scan",this::scan));half(actions,values);Button shop=compactButton(shopping?"Exit shop":"Shop",this::toggleShopping);shop.setContentDescription(shopping?"Exit shopping mode":"Shopping mode: missing cards");half(actions,shop);Button view=compactButton(gridView?"List":"Grid",this::toggleView);view.setContentDescription(gridView?"Switch to list view":"Switch to grid view");view.setEnabled(!shopping);half(actions,view);root.addView(actions);
+        Button values=compactButton("Collection value",()->{if(busy){info("Wait for sync before changing the dashboard.");return;}showValues=!showValues;getPreferences(MODE_PRIVATE).edit().putBoolean("show_values",showValues).apply();showCollection();});values.setText(showValues?"Hide value":"Value");values.setContentDescription(showValues?"Hide collection value":"Show collection value");
+        dashboard=column();LinearLayout metrics1=horizontal(),metrics2=horizontal();marketValue=metric(metrics1,"Deck market value");ownedValue=metric(metrics1,"Owned market value");missingValue=metric(metrics2,"Estimated remaining");spentValue=metric(metrics2,"Actual spent");dashboard.addView(metrics1);dashboard.addView(metrics2);pricingNote=text("",11,0xffbbc8bc);dashboard.addView(pricingNote);ScrollView metricsScroll=new ScrollView(this);metricsScroll.setFillViewport(false);metricsScroll.addView(dashboard);int maxDashboard=dp(Math.min(210,Math.max(100,getResources().getConfiguration().screenHeightDp*.26f)));root.addView(metricsScroll,new LinearLayout.LayoutParams(-1,maxDashboard));metricsScroll.setVisibility(showValues&&current!=null?View.VISIBLE:View.GONE);
+        LinearLayout actions=horizontal();half(actions,compactButton("Scan",this::scan));half(actions,values);Button view=compactButton(gridView?"List":"Grid",this::toggleView);view.setContentDescription(gridView?"Switch to list view":"Switch to grid view");half(actions,view);root.addView(actions);
         updateButton=button("Update available",()->{if(availableUpdate!=null)offerUpdate(availableUpdate);});root.addView(updateButton);updateButtonLabel();checkUpdatesInBackground();if(online&&UpdateAlerts.enabled(this)&&!UpdateAlerts.prefs(this).getBoolean("asked",false)){notificationPermission(false);}
         if(current==null){actions.setVisibility(View.GONE);collectionProgress.setVisibility(View.GONE);root.addView(text("No decks yet. Import a Forge deck or full backup from Tools.",16,0xffc3cec4));list=null;return;}
         EditText search=input("Find a card…",InputType.TYPE_CLASS_TEXT);search.setText(query);search.setTextSize(15);search.setMinHeight(dp(44));search.setPadding(dp(6),dp(3),dp(6),dp(3));search.setSingleLine(true);root.addView(search,new LinearLayout.LayoutParams(-1,dp(44)));
-        LinearLayout filters=horizontal();Spinner filter=new Spinner(this);filter.setContentDescription("Ownership filter");String[] modes={"All","Missing","Owned"};filter.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,modes));filter.setSelection(Arrays.asList(modes).indexOf(shopping?"Missing":mode));filter.setEnabled(!shopping);half(filters,filter);
+        LinearLayout filters=horizontal();Spinner filter=new Spinner(this);filter.setContentDescription("Ownership filter");String[] modes={"All","Missing","Owned"};filter.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,modes));filter.setSelection(Arrays.asList(modes).indexOf(mode));half(filters,filter);
         Spinner sorter=new Spinner(this);sorter.setContentDescription("Sort cards");String[] sorts={"Deck order","Name A–Z","Price high","Price low"};sorter.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,sorts));sorter.setSelection(Arrays.asList(sorts).indexOf(sortMode));half(filters,sorter);root.addView(filters,new LinearLayout.LayoutParams(-1,dp(44)));
         adapter=new CardAdapter();
-        if(gridView&&!shopping){GridView grid=new GridView(this);grid.setNumColumns(GridView.AUTO_FIT);grid.setColumnWidth(dp(148));grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);grid.setHorizontalSpacing(dp(8));grid.setVerticalSpacing(dp(8));list=grid;}
+        if(gridView){GridView grid=new GridView(this);grid.setNumColumns(GridView.AUTO_FIT);grid.setColumnWidth(dp(148));grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);grid.setHorizontalSpacing(dp(8));grid.setVerticalSpacing(dp(8));list=grid;}
         else{ListView rows=new ListView(this);rows.setDivider(new android.graphics.drawable.ColorDrawable(bg));rows.setDividerHeight(dp(7));list=rows;}
-        list.setAdapter(adapter);root.addView(list,new LinearLayout.LayoutParams(-1,0,1));list.setOnItemClickListener((p,v,pos,id)->{JSONObject card=adapter.items.get(pos);if(shopping&&online)startPurchase(card,Collections.emptyList());else details(card);});
-        if(anchor>0&&adapter.getCount()>0)list.setSelection(Math.min(anchor,adapter.getCount()-1));
+        list.setAdapter(adapter);root.addView(list,new LinearLayout.LayoutParams(-1,0,1));list.setOnItemClickListener((p,v,pos,id)->details(adapter.items.get(pos)));
+        if(!revealPurchased.isEmpty()){for(int i=0;i<adapter.items.size();i++)if(revealPurchased.equals(adapter.items.get(i).optString("name"))){anchor=i;break;}revealPurchased="";}
+        if(adapter.getCount()>0)list.setSelection(Math.min(anchor,adapter.getCount()-1));
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int st,int before,int count){query=s.toString();adapter.rebuild();}public void afterTextChanged(Editable e){}});
-        filter.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){if(!shopping){String next=(String)p.getItemAtPosition(pos);if(!mode.equals(next)){mode=next;adapter.rebuild();}}}});
+        filter.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){String next=(String)p.getItemAtPosition(pos);if(!mode.equals(next)){mode=next;adapter.rebuild();list.setSelection(0);}}});
         sorter.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){String next=(String)p.getItemAtPosition(pos);if(!sortMode.equals(next)){sortMode=next;adapter.rebuild();}}});
         updateSummary();
     }
@@ -350,17 +359,17 @@ public final class MainActivity extends Activity {
         marketValue.setText(valueLabel(full,priced,total));ownedValue.setText(valueLabel(ownedTotal,ownedPriced,owned));missingValue.setText(valueLabel(remaining,missingPriced,total-owned));spentValue.setText(String.format(Locale.UK,"%,.2f NOK",spent));
         pricingNote.setText(offline?"Market prices require internet.":priced==0?"Market prices not loaded.":priced+"/"+total+" copies priced · "+marketAt+(priced<total?" · *Partial estimate":"")+(Double.isFinite(rate)?" · Scryfall EUR converted to NOK":" · EUR; NOK rate unavailable")+" · excludes shipping");
     }
-    private int displayCopy(JSONObject c){if(shopping)for(int i=0;i<c.optInt("qty");i++)if(!state().optBoolean(DeckLogic.key(c,i)))return i;return 0;}
+    private int displayCopy(JSONObject c){if("Missing".equals(mode))for(int i=0;i<c.optInt("qty");i++)if(!state().optBoolean(DeckLogic.key(c,i)))return i;return 0;}
     private final class CardAdapter extends BaseAdapter{
         final ArrayList<JSONObject> items=new ArrayList<>();CardAdapter(){rebuild();}
-        void rebuild(){items.clear();JSONArray ca=cards();JSONObject saved=state();String q=query.toLowerCase(Locale.ROOT);String active=shopping?"Missing":mode;
+        void rebuild(){items.clear();JSONArray ca=cards();JSONObject saved=state();String q=query.toLowerCase(Locale.ROOT);String active=mode;
             if(ca!=null)for(int i=0;i<ca.length();i++){JSONObject c=ca.optJSONObject(i);if(c==null)continue;int o=DeckLogic.owned(c,saved);if(c.optString("name").toLowerCase(Locale.ROOT).contains(q)&&(active.equals("All")||active.equals("Missing")&&o<c.optInt("qty")||active.equals("Owned")&&o>0))items.add(c);}
             if(sortMode.equals("Name A–Z"))items.sort(Comparator.comparing(c->c.optString("name").toLowerCase(Locale.ROOT)));
             else if(sortMode.startsWith("Price"))items.sort((a,b)->{int ac=displayCopy(a),bc=displayCopy(b);double x=price(printing(a,ac),actual(a,ac)),y=price(printing(b,bc),actual(b,bc));if(!Double.isFinite(x))return Double.isFinite(y)?1:0;if(!Double.isFinite(y))return -1;return sortMode.equals("Price high")?Double.compare(y,x):Double.compare(x,y);});
             notifyDataSetChanged();}
         public int getCount(){return items.size();}public Object getItem(int p){return items.get(p);}public long getItemId(int p){return p;}
         public View getView(int pos,View convert,ViewGroup parent){
-            JSONObject c=items.get(pos);int count=DeckLogic.owned(c,state()),qty=c.optInt("qty");boolean full=qty>0&&count>=qty;boolean grid=gridView&&!shopping;
+            JSONObject c=items.get(pos);int count=DeckLogic.owned(c,state()),qty=c.optInt("qty");boolean full=qty>0&&count>=qty;boolean grid=gridView;
             LinearLayout row=grid?column():horizontal();row.setGravity(grid?Gravity.TOP:Gravity.CENTER_VERTICAL);row.setPadding(dp(8),dp(6),dp(8),dp(6));row.setBackground(round(full?blend(panel,0xff32764d,.32f):panel,full?0xffa6dba4:blend(panel,accent,.34f)));
             ImageView image=new ImageView(MainActivity.this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
             row.addView(image,new LinearLayout.LayoutParams(grid?-1:dp(62),dp(grid?190:88)));image.setContentDescription(c.optString("name")+" artwork");
@@ -369,13 +378,14 @@ public final class MainActivity extends Activity {
             int shown=displayCopy(c);
             loadArt(image,art(printing(c,shown)));JSONObject v=actual(c,shown);TextView printingLabel=text(v.optString("set").toUpperCase(Locale.ROOT)+" #"+v.optString("number")+(qty>1?" · copy "+(shown+1):""),11,0xffc3cec4);printingLabel.setMaxLines(1);printingLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);col.addView(printingLabel);
             double p=price(printing(c,shown),v);col.addView(boldText(Double.isFinite(p)?currency(p)+(qty>1?" / copy":""):"Price unavailable",13,accent));
-            if(online&&shopping&&!full){Button buy=compactButton("Record purchase",()->startPurchase(c,Collections.emptyList()));buy.setFocusable(false);col.addView(buy);if(qty>1)col.addView(text(count+"/"+qty+" owned",12,accent));}
-            else if(online&&qty==1){
+            if(online&&qty==1){
                 CheckBox check=new CheckBox(MainActivity.this);check.setText(full?"Owned":"Mark owned");check.setTextColor(0xffeaf2e8);check.setTextSize(13);check.setButtonTintList(android.content.res.ColorStateList.valueOf(accent));check.setChecked(full);check.setFocusable(false);check.setMinHeight(dp(44));check.setContentDescription(c.optString("name")+(full?", owned; uncheck to remove":", mark owned"));
                 check.setOnClickListener(w->{check.setChecked(full);quickOwnership(c);});col.addView(check);
             }else{
                 TextView ownership=text(count+"/"+qty+" owned"+(online&&qty>1?" · edit copies":""),12,full?0xffb8e6b3:accent);col.addView(ownership);
             }
+            JSONObject saved=state();if(!saved.isNull(DeckLogic.paid(c))){double paid=saved.optDouble(DeckLogic.paid(c),Double.NaN);if(Double.isFinite(paid))col.addView(text("Paid"+(qty>1?" total":"")+": "+String.format(Locale.UK,"%,.2f NOK",paid),12,0xffc3cec4));}
+            if(online&&!full){Button buy=compactButton("Record purchase",()->startPurchase(c,Collections.emptyList()));buy.setFocusable(false);col.addView(buy);}
             if(!offline)col.addView(marketButton(printing(c,shown),v.optString("set"),v.optString("number")));
             row.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);row.setClickable(false);return row;
         }
@@ -597,7 +607,7 @@ public final class MainActivity extends Activity {
             JSONObject saved=DeckLogic.state(deck),actual=DeckLogic.actual(fresh,copy,saved);
             if(!DeckLogic.printKey(expected).equals(DeckLogic.printKey(actual))||!expected.optString("finish","unspecified").equals(actual.optString("finish","unspecified")))throw new IOException("Printing changed on another device. Refresh before saving.");
             return api.patch(deckId,PurchaseLogic.patch(fresh,copy,saved,version,amount));
-        },row->{replaceDeck(row);showCollection();info("Purchase saved · "+now());if(version!=null)refreshPrices();});
+        },row->{replaceDeck(row);if("Missing".equals(mode))mode="All";revealPurchased=card.optString("name");showCollection();info("Purchase saved · "+card.optString("name"));if(version!=null)refreshPrices();});
     }
     private void choosePurchasePrinting(String deckId,JSONObject card,int copy,JSONObject selected,String entered,List<String> scanLines){
         if(!purchaseActive(deckId,card,copy))return;
@@ -622,6 +632,7 @@ public final class MainActivity extends Activity {
             }adapter.notifyDataSetChanged();};rebuild.run();
             search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){rebuild.run();}public void afterTextChanged(Editable e){}});
             AlertDialog choice=new PrivacyDialogBuilder().setTitle("Select exact printing").setView(body).setNegativeButton("Back",(d,w)->purchaseEditor(deckId,card,copy,selected,entered,scanLines)).create();
+            choice.setOnCancelListener(d->purchaseEditor(deckId,card,copy,selected,entered,scanLines));
             results.setOnItemClickListener((p,v,pos,id)->{JSONObject picked=filtered.get(pos);choice.dismiss();purchaseEditor(deckId,card,copy,picked,entered,scanLines);});showProtectedDialog(choice);
         });
     }
