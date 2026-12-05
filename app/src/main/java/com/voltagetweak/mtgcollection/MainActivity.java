@@ -25,6 +25,7 @@ public final class MainActivity extends Activity {
     static final int IMPORT=100,SCAN=101,EXPORT=102,UPDATE_PERMISSION=103;
     private final Api api=new Api();
     private static final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private static final ExecutorService updateWorker=Executors.newSingleThreadExecutor(),updateCheckWorker=Executors.newSingleThreadExecutor();
     private final ExecutorService images=Executors.newFixedThreadPool(2);
     private final Handler timer=new Handler(Looper.getMainLooper());
     private final android.util.LruCache<String,Bitmap> artCache=new android.util.LruCache<String,Bitmap>(16*1024*1024){protected int sizeOf(String k,Bitmap b){return b.getAllocationByteCount();}};
@@ -106,23 +107,51 @@ public final class MainActivity extends Activity {
         else if(lastUpdateCheck>0){openUpdateRequested=false;info("No newer update available. Use Tools to check again.");}
     }
     private Button updateButton;
+    private AlertDialog updateProgressDialog;
     private File pendingUpdate;
     private String pendingVersion;
     private void updateButtonLabel(){if(updateButton!=null){updateButton.setVisibility(availableUpdate==null?View.GONE:View.VISIBLE);if(availableUpdate!=null)updateButton.setText("Update available · "+availableUpdate.version);}}
+    interface UpdateWork<T>{T get(Updates.Progress progress)throws Exception;}
+    private void dismissUpdateProgress(){if(updateProgressDialog!=null){AlertDialog d=updateProgressDialog;updateProgressDialog=null;d.dismiss();openDialogs.remove(d);}}
+    private <T> void runUpdateWork(String title,String initial,UpdateWork<T> task,Done<T> done){
+        if(isFinishing()||isDestroyed()||!online)return;
+        if(busy){Toast.makeText(this,"Another operation is running. Try again shortly.",Toast.LENGTH_SHORT).show();return;}
+        busy=true;int token=generation;info(initial);
+        LinearLayout body=column();body.setPadding(dp(20),dp(12),dp(20),dp(18));body.setBackgroundColor(bg);
+        TextView stage=text(initial,16,0xfff4f7f1);body.addView(stage);
+        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(1000);bar.setIndeterminate(true);
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));bar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(accent));body.addView(bar,new LinearLayout.LayoutParams(-1,dp(12)));
+        TextView amount=text("Please keep the app open.",13,0xffc3cec4);body.addView(amount);
+        AlertDialog dialog=new PrivacyDialogBuilder().setTitle(title).setView(body).setCancelable(false).create();
+        updateProgressDialog=dialog;showProtectedDialog(dialog);
+        Updates.Progress progress=(phase,received,total)->runOnUiThread(()->{
+            if(token!=generation||isFinishing()||isDestroyed()||updateProgressDialog!=dialog)return;
+            stage.setText(phase);
+            boolean transferring=phase.startsWith("Downloading")&&total>0;
+            bar.setIndeterminate(!transferring);
+            if(transferring){bar.setProgress((int)Math.min(1000,received*1000/total));amount.setText(String.format(Locale.UK,"%.1f / %.1f MB · %d%%",received/1048576.0,total/1048576.0,received*100/total));}
+            else if(received>0&&total>0)amount.setText("Download complete. Checking security.");
+            else amount.setText("Please keep the app open.");
+        });
+        updateWorker.execute(()->{try{
+            T result=task.get(progress);
+            runOnUiThread(()->{if(token!=generation||isFinishing()||isDestroyed())return;dismissUpdateProgress();busy=false;try{done.done(result);}catch(Exception e){info("Update not completed.");error("Update failed",e);}});
+        }catch(Exception e){runOnUiThread(()->{if(token!=generation||isFinishing()||isDestroyed())return;dismissUpdateProgress();busy=false;info("Update not completed. Use Tools to retry.");error("Update failed",e);});}});
+    }
     private void checkUpdatesInBackground(){
         if(!online||checkingUpdates)return;
         long now=SystemClock.elapsedRealtime();
         if(lastUpdateCheck>0&&now-lastUpdateCheck<15*60*1000){maybeOfferNotifiedUpdate();return;}
         checkingUpdates=true;int token=generation;
-        worker.execute(()->{try{Updates.Release r=Updates.check();UpdateAlerts.publish(this,r);runOnUiThread(()->{if(token!=generation||!online||isFinishing())return;checkingUpdates=false;lastUpdateCheck=SystemClock.elapsedRealtime();availableUpdate=r;updateButtonLabel();maybeOfferNotifiedUpdate();});}catch(Exception ignored){runOnUiThread(()->{if(token!=generation)return;checkingUpdates=false;if(openUpdateRequested){openUpdateRequested=false;info("Update check unavailable. Use Tools to retry.");}});}});
+        updateCheckWorker.execute(()->{try{Updates.Release r=Updates.check();UpdateAlerts.publish(this,r);runOnUiThread(()->{if(token!=generation||!online||isFinishing())return;checkingUpdates=false;lastUpdateCheck=SystemClock.elapsedRealtime();availableUpdate=r;updateButtonLabel();maybeOfferNotifiedUpdate();});}catch(Exception ignored){runOnUiThread(()->{if(token!=generation)return;checkingUpdates=false;if(openUpdateRequested){openUpdateRequested=false;info("Update check unavailable. Use Tools to retry.");}});}});
     }
     private void checkUpdates(){
-        if(!online||busy)return;
-        run("Checking for an update…",Updates::check,r->{availableUpdate=r;UpdateAlerts.publish(this,r);updateButtonLabel();info("Synced · "+now());if(r==null)new PrivacyDialogBuilder().setTitle("Software update").setMessage("Version "+BuildConfig.VERSION_NAME+" is current. No newer published release found.").setPositiveButton("OK",null).show();else offerUpdate(r);});
+        if(!online)return;if(busy){Toast.makeText(this,"Another operation is running. Try again shortly.",Toast.LENGTH_SHORT).show();return;}
+        runUpdateWork("Checking for updates","Connecting to GitHub…",progress->Updates.check(),r->{availableUpdate=r;UpdateAlerts.publish(this,r);updateButtonLabel();info("Synced · "+now());if(r==null)new PrivacyDialogBuilder().setTitle("Software update").setMessage("Version "+BuildConfig.VERSION_NAME+" is current. No newer published release found.").setPositiveButton("OK",null).show();else offerUpdate(r);});
     }
     private void offerUpdate(Updates.Release r){
-        if(!online||busy)return;
-        new PrivacyDialogBuilder().setTitle("Software update "+r.version).setMessage("Current version: "+BuildConfig.VERSION_NAME+"\\nDownload the signed update from your GitHub repository? The package, version, checksum and signing certificate will be checked before Android asks you to install it.").setNegativeButton("Cancel",null).setPositiveButton("Download and install",(d,w)->run("Downloading update…",()->Updates.download(this,r),file->{pendingUpdate=file;pendingVersion=r.version;requestUpdateInstall();})).show();
+        if(!online)return;if(busy){Toast.makeText(this,"Another operation is running. Try again shortly.",Toast.LENGTH_SHORT).show();return;}
+        new PrivacyDialogBuilder().setTitle("Software update "+r.version).setMessage("Current version: "+BuildConfig.VERSION_NAME+"\\nDownload the signed update from your GitHub repository? The package, version, checksum and signing certificate will be checked before Android asks you to install it.").setNegativeButton("Cancel",null).setPositiveButton("Download and install",(d,w)->runUpdateWork("Downloading version "+r.version,"Connecting to GitHub…",progress->Updates.download(this,r,progress),file->{pendingUpdate=file;pendingVersion=r.version;requestUpdateInstall();})).show();
     }
     private void requestUpdateInstall(){
         if(!online||pendingUpdate==null||!resumed){info("Update downloaded. Check for updates again when ready.");return;}
@@ -130,7 +159,7 @@ public final class MainActivity extends Activity {
             new PrivacyDialogBuilder().setTitle("Android installation permission").setMessage("Android requires permission to install an update from this app. You can allow it for MTG Collection Manager only, then return. Keep Play Protect enabled. You can turn this permission off after updating.").setNegativeButton("Cancel",null).setPositiveButton("Open settings",(d,w)->{try{externalRequest=true;startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())),UPDATE_PERMISSION);}catch(Exception e){externalRequest=false;error("Installation settings unavailable",e);}}).show();return;
         }
         File file=pendingUpdate;String version=pendingVersion;
-        run("Verifying update…",()->{Updates.verify(this,file,version);return file;},verified->{if(!resumed||!online){info("Update ready; reopen the update checker to install.");return;}Uri uri=FileProvider.getUriForFile(this,BuildConfig.APPLICATION_ID+".photos",verified);Intent i=new Intent(Intent.ACTION_VIEW);i.setDataAndType(uri,"application/vnd.android.package-archive");i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);i.setClipData(ClipData.newRawUri("verified update",uri));try{startActivity(i);info("Confirm the update in Android.");}catch(Exception e){error("Installer unavailable",e);}});
+        runUpdateWork("Preparing installation","Verifying signed APK…",progress->{Updates.verify(this,file,version);return file;},verified->{if(!resumed||!online){info("Update ready; reopen the update checker to install.");return;}Uri uri=FileProvider.getUriForFile(this,BuildConfig.APPLICATION_ID+".photos",verified);Intent i=new Intent(Intent.ACTION_VIEW);i.setDataAndType(uri,"application/vnd.android.package-archive");i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);i.setClipData(ClipData.newRawUri("verified update",uri));try{startActivity(i);info("Confirm the update in Android.");}catch(Exception e){error("Installer unavailable",e);}});
     }
 
     private boolean collectionVisible=false,privacyMode=false,loginVisible=false,passwordEntered=false;
@@ -190,7 +219,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();resumed=true;updateScreenshotProtection();UpdateAlerts.configure(this);if(online){checkUpdatesInBackground();maybeOfferNotifiedUpdate();}if(online&&!busy&&!externalRequest&&getWindow().getDecorView().hasWindowFocus())refresh(false);}
     @Override protected void onPause(){resumed=false;updateScreenshotProtection();super.onPause();}
     @Override protected void onStop(){super.onStop();resumed=false;if(offline){clearPrivate();showLogin();}}
-    @Override protected void onDestroy(){if(toolsDialog!=null)toolsDialog.dismiss();generation++;if(sessionPrompt!=null)sessionPrompt.cancel();timer.removeCallbacksAndMessages(null);images.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){dismissUpdateProgress();if(toolsDialog!=null)toolsDialog.dismiss();generation++;if(sessionPrompt!=null)sessionPrompt.cancel();timer.removeCallbacksAndMessages(null);images.shutdownNow();super.onDestroy();}
     private void purgePhotos(){File dir=new File(getCacheDir(),"scan");File[] files=dir.listFiles();if(files!=null)for(File f:files)f.delete();}
     private int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
     private TextView text(String value,int size,int color){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setPadding(0,dp(4),0,dp(4));return t;}
@@ -203,7 +232,7 @@ public final class MainActivity extends Activity {
     private void info(String s){if(status!=null)status.setText(s);}
     private void error(String title,Exception e){if(isFinishing())return;String m=e.getMessage();if(m==null)m="Operation failed";new PrivacyDialogBuilder().setTitle(title).setMessage(m).setPositiveButton("OK",null).show();}
     private <T> void run(String message,Work<T> task,Done<T> done){if(isFinishing())return;if(busy){info("An operation is in progress. Try again when it finishes.");return;}busy=true;int token=generation;info(message);worker.execute(()->{try{T result=task.get();runOnUiThread(()->{if(token!=generation||isFinishing())return;busy=false;try{done.done(result);}catch(Exception e){info("Action failed");error("Action failed",e);}});}catch(Exception e){runOnUiThread(()->{if(token!=generation||isFinishing())return;busy=false;if(e instanceof Api.AuthRequired){clearPrivate();showLogin();info(e.getMessage());}else{info("Not completed — retry when ready");error("Action failed",e);}});}});}
-    private void clearPrivate(){if(toolsDialog!=null)toolsDialog.dismiss();availableUpdate=null;checkingUpdates=false;lastUpdateCheck=0;openUpdateRequested=false;updateButton=null;pendingUpdate=null;pendingVersion=null;collectionVisible=false;loginVisible=false;passwordEntered=false;updateScreenshotProtection();generation++;busy=false;online=false;offline=false;current=null;decks=new JSONArray();prints.clear();artCache.evictAll();query="";mode="All";revealPurchased="";displayedDeck="";list=null;adapter=null;marketAt="";offlineAt="";rate=Double.NaN;bg=0xff111815;panel=0xff223229;accent=0xffb5e0a3;}
+    private void clearPrivate(){dismissUpdateProgress();if(toolsDialog!=null)toolsDialog.dismiss();availableUpdate=null;checkingUpdates=false;lastUpdateCheck=0;openUpdateRequested=false;updateButton=null;pendingUpdate=null;pendingVersion=null;collectionVisible=false;loginVisible=false;passwordEntered=false;updateScreenshotProtection();generation++;busy=false;online=false;offline=false;current=null;decks=new JSONArray();prints.clear();artCache.evictAll();query="";mode="All";revealPurchased="";displayedDeck="";list=null;adapter=null;marketAt="";offlineAt="";rate=Double.NaN;bg=0xff111815;panel=0xff223229;accent=0xffb5e0a3;}
     private TextView loginText(String value,int size,int color,boolean bold){
         TextView t=text(value,size,color);t.setGravity(Gravity.CENTER);if(bold)t.setTypeface(null,Typeface.BOLD);return t;
     }
