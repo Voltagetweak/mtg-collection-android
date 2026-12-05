@@ -713,12 +713,12 @@ public final class MainActivity extends Activity {
         ArrayList<Integer> missing=new ArrayList<>();for(int i=0;i<card.optInt("qty");i++)if(DeckLogic.missing(card,i,state()))missing.add(i);
         if(missing.isEmpty()){details(card);return;}
         String deckId=current.optString("id");
-        if(missing.size()==1){purchaseEditor(deckId,card,missing.get(0),null,"",scanLines);return;}
+        if(missing.size()==1){purchaseEditor(deckId,card,missing.get(0),null,"",scanLines,false);return;}
         String[] labels=new String[missing.size()];for(int i=0;i<missing.size();i++){int copy=missing.get(i);JSONObject p=actual(card,copy);labels[i]="Copy "+(copy+1)+" · "+p.optString("set").toUpperCase(Locale.ROOT)+" #"+p.optString("number");}
-        AlertDialog copyDialog=new PrivacyDialogBuilder().setTitle("Which missing copy?").setItems(labels,(d,i)->purchaseEditor(deckId,card,missing.get(i),null,"",scanLines)).setNegativeButton("Back",(d,w)->returnToCard(deckId,card)).create();copyDialog.setOnCancelListener(d->returnToCard(deckId,card));showProtectedDialog(copyDialog);
+        AlertDialog copyDialog=new PrivacyDialogBuilder().setTitle("Which missing copy?").setItems(labels,(d,i)->purchaseEditor(deckId,card,missing.get(i),null,"",scanLines,false)).setNegativeButton("Back",(d,w)->returnToCard(deckId,card)).create();copyDialog.setOnCancelListener(d->returnToCard(deckId,card));showProtectedDialog(copyDialog);
     }
     private boolean purchaseActive(String deckId,JSONObject card,int copy){return online&&!busy&&current!=null&&deckId.equals(current.optString("id"))&&DeckLogic.missing(card,copy,state());}
-    private void purchaseEditor(String deckId,JSONObject card,int copy,JSONObject selected,String entered,List<String> scanLines){
+    private void purchaseEditor(String deckId,JSONObject card,int copy,JSONObject selected,String entered,List<String> scanLines,boolean orderedDraft){
         if(!purchaseActive(deckId,card,copy)){info("Purchase not saved. Check the current deck and copy.");return;}
         JSONObject target=actual(card,copy);JSONObject meta=selected!=null?selected:printing(card,copy);
         String set=selected!=null?selected.optString("set"):target.optString("set"),number=selected!=null?selected.optString("collector_number"):target.optString("number");
@@ -735,10 +735,11 @@ public final class MainActivity extends Activity {
         content.addView(text("Purchase price for this copy (NOK)",14,0xfff1f3f0));
         EditText amount=input("Leave blank if unknown",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);amount.setText(entered);content.addView(amount);
         double previous=state().optDouble(DeckLogic.paid(card),0);content.addView(text("Previously recorded total: "+String.format(Locale.UK,"%,.2f NOK",previous)+". This purchase is added to that total.",12,0xffc3cec4));
+        CheckBox order=new CheckBox(this);order.setText("Ordered · not received yet");order.setTextColor(0xffe8c45a);order.setChecked(orderedDraft);content.addView(order);
         CheckBox verify=new CheckBox(this);verify.setText("I have checked the card, printing and finish");content.addView(verify);
         Button change=button("Choose another printing",()->{});content.addView(change);
         AlertDialog dialog=new PrivacyDialogBuilder().setTitle("Record purchase").setView(scroll).setNegativeButton("Back",(d,w)->returnToCard(deckId,card)).setPositiveButton("Save purchase",null).create();dialog.setOnCancelListener(d->returnToCard(deckId,card));
-        change.setOnClickListener(v->{if(!purchaseActive(deckId,card,copy)){info("Wait for sync before changing printing.");return;}String draft=amount.getText().toString();dialog.dismiss();choosePurchasePrinting(deckId,card,copy,selected,draft,scanLines);});
+        change.setOnClickListener(v->{if(!purchaseActive(deckId,card,copy)){info("Wait for sync before changing printing.");return;}String draft=amount.getText().toString();dialog.dismiss();choosePurchasePrinting(deckId,card,copy,selected,draft,scanLines,order.isChecked());});
         dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             if(!verify.isChecked()){info("Confirm the printing before saving.");verify.setError("Confirm the card first");return;}
             if(!purchaseActive(deckId,card,copy)){dialog.dismiss();info("Purchase not saved. Reopen the card after sync.");return;}
@@ -747,12 +748,12 @@ public final class MainActivity extends Activity {
                 if(selected!=null||!f.equals(originalFinish))version=Api.obj("set",set,"number",number,"finish",f);
                 String enteredAmount=PurchaseLogic.amount(amount.getText().toString());
                 PurchaseLogic.patch(card,copy,state(),version,enteredAmount); // validate before dismissing
-                dialog.dismiss();savePurchase(deckId,card,copy,target,version,enteredAmount);
+                dialog.dismiss();savePurchase(deckId,card,copy,target,version,enteredAmount,order.isChecked());
             }catch(Exception e){amount.setError(e.getMessage());}
         }));
         showProtectedDialog(dialog);
     }
-    private void savePurchase(String deckId,JSONObject card,int copy,JSONObject expected,JSONObject version,String amount){
+    private void savePurchase(String deckId,JSONObject card,int copy,JSONObject expected,JSONObject version,String amount,boolean ordered){
         if(!purchaseActive(deckId,card,copy))return;
         run("Checking collection and saving purchase…",()->{
             JSONArray latest=api.decks();JSONObject deck=null;for(int i=0;i<latest.length();i++){JSONObject d=latest.optJSONObject(i);if(d!=null&&deckId.equals(d.optString("id"))){deck=d;break;}}
@@ -761,14 +762,14 @@ public final class MainActivity extends Activity {
             if(fresh==null||copy>=fresh.optInt("qty"))throw new IOException("Card changed. Refresh the collection before recording the purchase.");
             JSONObject saved=DeckLogic.state(deck),actual=DeckLogic.actual(fresh,copy,saved);
             if(!DeckLogic.printKey(expected).equals(DeckLogic.printKey(actual))||!expected.optString("finish","unspecified").equals(actual.optString("finish","unspecified")))throw new IOException("Printing changed on another device. Refresh before saving.");
-            return api.patch(deckId,PurchaseLogic.patch(fresh,copy,saved,version,amount));
-        },row->{replaceDeck(row);if("Missing".equals(mode))mode="All";revealPurchased=card.optString("name");showCollection();info("Purchase saved · "+card.optString("name"));if(version!=null)refreshPrices();});
+            JSONObject patch=PurchaseLogic.patch(fresh,copy,saved,version,amount);if(ordered){patch.put(DeckLogic.key(fresh,copy),false);patch.put(DeckLogic.orderKey(fresh,copy),true);}return api.patch(deckId,patch);
+        },row->{replaceDeck(row);if("Missing".equals(mode))mode="All";revealPurchased=card.optString("name");showCollection();info((ordered?"Order saved · ":"Purchase saved · ")+card.optString("name"));if(version!=null)refreshPrices();});
     }
-    private void choosePurchasePrinting(String deckId,JSONObject card,int copy,JSONObject selected,String entered,List<String> scanLines){
+    private void choosePurchasePrinting(String deckId,JSONObject card,int copy,JSONObject selected,String entered,List<String> scanLines,boolean orderedDraft){
         if(!purchaseActive(deckId,card,copy))return;
         run("Finding paper printings…",()->fetchPrintings(card,scanLines),options->{
             if(!purchaseActive(deckId,card,copy))return;
-            showPrintingGallery(card,copy,options,scanLines,false,()->{},()->purchaseEditor(deckId,card,copy,selected,entered,scanLines),picked->purchaseEditor(deckId,card,copy,picked,entered,scanLines));
+            showPrintingGallery(card,copy,options,scanLines,false,()->{},()->purchaseEditor(deckId,card,copy,selected,entered,scanLines,orderedDraft),picked->purchaseEditor(deckId,card,copy,picked,entered,scanLines,orderedDraft));
         });
     }
 }
