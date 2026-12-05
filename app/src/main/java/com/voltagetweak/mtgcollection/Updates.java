@@ -63,17 +63,22 @@ final class Updates {
             throw new IOException("New release has no signed APK with the expected filename");
         }finally{c.disconnect();}
     }
-    static File download(Context context,Release release)throws Exception{
+    interface Progress { void update(String stage,long received,long total); }
+    static File download(Context context,Release release)throws Exception{return download(context,release,(stage,received,total)->{});}
+    static File download(Context context,Release release,Progress progress)throws Exception{
+        progress.update("Connecting to GitHub…",0,release.size);
         File dir=new File(context.getCacheDir(),"updates");if(!dir.exists()&&!dir.mkdirs())throw new IOException("Cannot create private update directory");
         File temp=new File(dir,"pending.apk");if(temp.exists()&&!temp.delete())throw new IOException("Cannot replace old download");
         HttpsURLConnection c=connect(release.url,true);boolean ok=false;
         try{
             if(c.getResponseCode()!=200)throw new IOException("Download failed (HTTP "+c.getResponseCode()+")");
-            MessageDigest md=MessageDigest.getInstance("SHA-256");long count=0;
+            MessageDigest md=MessageDigest.getInstance("SHA-256");long count=0,lastReport=0;
+            progress.update("Downloading update…",0,release.size);
             try(InputStream in=c.getInputStream();OutputStream out=new FileOutputStream(temp)){
                 byte[] buf=new byte[32768];int n;
-                while((n=in.read(buf))!=-1){count+=n;if(count>release.size||count>MAX)throw new IOException("Download exceeds expected size");md.update(buf,0,n);out.write(buf,0,n);}
+                while((n=in.read(buf))!=-1){count+=n;if(count>release.size||count>MAX)throw new IOException("Download exceeds expected size");md.update(buf,0,n);out.write(buf,0,n);long now=System.nanoTime();if(now-lastReport>=200_000_000L||count==release.size){lastReport=now;progress.update("Downloading update…",count,release.size);}}
             }
+            progress.update("Verifying checksum and signing certificate…",count,release.size);
             StringBuilder hex=new StringBuilder();for(byte b:md.digest())hex.append(String.format(Locale.ROOT,"%02x",b&255));
             if(count!=release.size||!hex.toString().equals(release.digest))throw new IOException("Downloaded file failed integrity verification");
             verify(context,temp,release.version);ok=true;return temp;
