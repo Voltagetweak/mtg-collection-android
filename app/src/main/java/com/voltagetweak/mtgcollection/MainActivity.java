@@ -103,7 +103,7 @@ public final class MainActivity extends Activity {
     private void maybeOfferNotifiedUpdate(){
         if(!openUpdateRequested||!online||busy||!resumed||checkingUpdates)return;
         if(availableUpdate!=null){openUpdateRequested=false;offerUpdate(availableUpdate);}
-        else if(lastUpdateCheck>0){openUpdateRequested=false;info("No newer update available. Use More to check again.");}
+        else if(lastUpdateCheck>0){openUpdateRequested=false;info("No newer update available. Use Tools to check again.");}
     }
     private Button updateButton;
     private File pendingUpdate;
@@ -114,7 +114,7 @@ public final class MainActivity extends Activity {
         long now=SystemClock.elapsedRealtime();
         if(lastUpdateCheck>0&&now-lastUpdateCheck<15*60*1000){maybeOfferNotifiedUpdate();return;}
         checkingUpdates=true;int token=generation;
-        worker.execute(()->{try{Updates.Release r=Updates.check();UpdateAlerts.publish(this,r);runOnUiThread(()->{if(token!=generation||!online||isFinishing())return;checkingUpdates=false;lastUpdateCheck=SystemClock.elapsedRealtime();availableUpdate=r;updateButtonLabel();maybeOfferNotifiedUpdate();});}catch(Exception ignored){runOnUiThread(()->{if(token!=generation)return;checkingUpdates=false;if(openUpdateRequested){openUpdateRequested=false;info("Update check unavailable. Use More to retry.");}});}});
+        worker.execute(()->{try{Updates.Release r=Updates.check();UpdateAlerts.publish(this,r);runOnUiThread(()->{if(token!=generation||!online||isFinishing())return;checkingUpdates=false;lastUpdateCheck=SystemClock.elapsedRealtime();availableUpdate=r;updateButtonLabel();maybeOfferNotifiedUpdate();});}catch(Exception ignored){runOnUiThread(()->{if(token!=generation)return;checkingUpdates=false;if(openUpdateRequested){openUpdateRequested=false;info("Update check unavailable. Use Tools to retry.");}});}});
     }
     private void checkUpdates(){
         if(!online||busy)return;
@@ -134,10 +134,11 @@ public final class MainActivity extends Activity {
     }
 
     private boolean collectionVisible=false,privacyMode=false,loginVisible=false,passwordEntered=false;
-    private final Set<AlertDialog> openDialogs=new HashSet<>();
+    private final Set<Dialog> openDialogs=new HashSet<>();
+    private Dialog toolsDialog;
     private boolean secureScreen(){return !resumed||privacyMode||(!collectionVisible&&(!loginVisible||passwordEntered));}
     private void protect(Window w){if(w==null)return;if(secureScreen())w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);else w.clearFlags(WindowManager.LayoutParams.FLAG_SECURE);}
-    private void updateScreenshotProtection(){protect(getWindow());Iterator<AlertDialog> it=openDialogs.iterator();while(it.hasNext()){AlertDialog d=it.next();if(!d.isShowing())it.remove();else protect(d.getWindow());}}
+    private void updateScreenshotProtection(){protect(getWindow());Iterator<Dialog> it=openDialogs.iterator();while(it.hasNext()){Dialog d=it.next();if(!d.isShowing())it.remove();else protect(d.getWindow());}}
     private void showProtectedDialog(AlertDialog d){protect(d.getWindow());d.show();openDialogs.add(d);updateScreenshotProtection();}
     private final class PrivacyDialogBuilder extends AlertDialog.Builder {
         PrivacyDialogBuilder(){super(MainActivity.this);}
@@ -196,7 +197,7 @@ public final class MainActivity extends Activity {
     private void info(String s){if(status!=null)status.setText(s);}
     private void error(String title,Exception e){if(isFinishing())return;String m=e.getMessage();if(m==null)m="Operation failed";new PrivacyDialogBuilder().setTitle(title).setMessage(m).setPositiveButton("OK",null).show();}
     private <T> void run(String message,Work<T> task,Done<T> done){if(isFinishing())return;if(busy){info("An operation is in progress. Try again when it finishes.");return;}busy=true;int token=generation;info(message);worker.execute(()->{try{T result=task.get();runOnUiThread(()->{if(token!=generation||isFinishing())return;busy=false;try{done.done(result);}catch(Exception e){info("Action failed");error("Action failed",e);}});}catch(Exception e){runOnUiThread(()->{if(token!=generation||isFinishing())return;busy=false;if(e instanceof Api.AuthRequired){clearPrivate();showLogin();info(e.getMessage());}else{info("Not completed — retry when ready");error("Action failed",e);}});}});}
-    private void clearPrivate(){availableUpdate=null;checkingUpdates=false;lastUpdateCheck=0;openUpdateRequested=false;updateButton=null;pendingUpdate=null;pendingVersion=null;collectionVisible=false;loginVisible=false;passwordEntered=false;updateScreenshotProtection();generation++;busy=false;online=false;offline=false;current=null;decks=new JSONArray();prints.clear();artCache.evictAll();query="";mode="All";shopping=false;displayedDeck="";list=null;adapter=null;marketAt="";offlineAt="";rate=Double.NaN;bg=0xff111815;panel=0xff223229;accent=0xffb5e0a3;}
+    private void clearPrivate(){if(toolsDialog!=null)toolsDialog.dismiss();availableUpdate=null;checkingUpdates=false;lastUpdateCheck=0;openUpdateRequested=false;updateButton=null;pendingUpdate=null;pendingVersion=null;collectionVisible=false;loginVisible=false;passwordEntered=false;updateScreenshotProtection();generation++;busy=false;online=false;offline=false;current=null;decks=new JSONArray();prints.clear();artCache.evictAll();query="";mode="All";shopping=false;displayedDeck="";list=null;adapter=null;marketAt="";offlineAt="";rate=Double.NaN;bg=0xff111815;panel=0xff223229;accent=0xffb5e0a3;}
     private TextView loginText(String value,int size,int color,boolean bold){
         TextView t=text(value,size,color);t.setGravity(Gravity.CENTER);if(bold)t.setTypeface(null,Typeface.BOLD);return t;
     }
@@ -308,7 +309,7 @@ public final class MainActivity extends Activity {
         root.setFocusableInTouchMode(true);root.requestFocus();
         LinearLayout top=horizontal();top.setGravity(Gravity.CENTER_VERTICAL);
         TextView brand=boldText("MTG Collection",19,0xfff3f5f1);top.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
-        top.addView(text("v"+BuildConfig.VERSION_NAME,11,accent));Button more=compactButton("More",this::menu);LinearLayout.LayoutParams moreP=new LinearLayout.LayoutParams(dp(66),dp(44));moreP.setMargins(dp(8),0,0,0);top.addView(more,moreP);root.addView(top);
+        top.addView(text("v"+BuildConfig.VERSION_NAME,11,accent));Button more=compactButton("Tools",this::menu);LinearLayout.LayoutParams moreP=new LinearLayout.LayoutParams(dp(66),dp(44));moreP.setMargins(dp(8),0,0,0);top.addView(more,moreP);root.addView(top);
         status=text(offline?"Offline · "+offlineAt+" · read-only":"Synced · "+now(),11,accent);status.setPadding(0,0,0,0);status.setMaxLines(2);root.addView(status);
         Spinner picker=new Spinner(this);picker.setContentDescription("Select deck");
         ArrayList<String> titles=new ArrayList<>();int selected=0;
@@ -322,7 +323,7 @@ public final class MainActivity extends Activity {
         dashboard=column();LinearLayout metrics1=horizontal(),metrics2=horizontal();marketValue=metric(metrics1,"Deck market value");ownedValue=metric(metrics1,"Owned market value");missingValue=metric(metrics2,"Estimated remaining");spentValue=metric(metrics2,"Actual spent");dashboard.addView(metrics1);dashboard.addView(metrics2);pricingNote=text("",11,0xffbbc8bc);dashboard.addView(pricingNote);ScrollView metricsScroll=new ScrollView(this);metricsScroll.setFillViewport(false);metricsScroll.addView(dashboard);int maxDashboard=dp(Math.min(210,Math.max(100,getResources().getConfiguration().screenHeightDp*.26f)));root.addView(metricsScroll,new LinearLayout.LayoutParams(-1,maxDashboard));metricsScroll.setVisibility(showValues&&!shopping&&current!=null?View.VISIBLE:View.GONE);
         LinearLayout actions=horizontal();half(actions,compactButton("Scan",this::scan));half(actions,values);Button shop=compactButton(shopping?"Exit shop":"Shop",this::toggleShopping);shop.setContentDescription(shopping?"Exit shopping mode":"Shopping mode: missing cards");half(actions,shop);Button view=compactButton(gridView?"List":"Grid",this::toggleView);view.setContentDescription(gridView?"Switch to list view":"Switch to grid view");view.setEnabled(!shopping);half(actions,view);root.addView(actions);
         updateButton=button("Update available",()->{if(availableUpdate!=null)offerUpdate(availableUpdate);});root.addView(updateButton);updateButtonLabel();checkUpdatesInBackground();if(online&&UpdateAlerts.enabled(this)&&!UpdateAlerts.prefs(this).getBoolean("asked",false)){notificationPermission(false);}
-        if(current==null){actions.setVisibility(View.GONE);collectionProgress.setVisibility(View.GONE);root.addView(text("No decks yet. Import a Forge deck or full backup from More.",16,0xffc3cec4));list=null;return;}
+        if(current==null){actions.setVisibility(View.GONE);collectionProgress.setVisibility(View.GONE);root.addView(text("No decks yet. Import a Forge deck or full backup from Tools.",16,0xffc3cec4));list=null;return;}
         EditText search=input("Find a card…",InputType.TYPE_CLASS_TEXT);search.setText(query);search.setTextSize(15);search.setMinHeight(dp(44));search.setPadding(dp(6),dp(3),dp(6),dp(3));search.setSingleLine(true);root.addView(search,new LinearLayout.LayoutParams(-1,dp(44)));
         LinearLayout filters=horizontal();Spinner filter=new Spinner(this);filter.setContentDescription("Ownership filter");String[] modes={"All","Missing","Owned"};filter.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,modes));filter.setSelection(Arrays.asList(modes).indexOf(shopping?"Missing":mode));filter.setEnabled(!shopping);half(filters,filter);
         Spinner sorter=new Spinner(this);sorter.setContentDescription("Sort cards");String[] sorts={"Deck order","Name A–Z","Price high","Price low"};sorter.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,sorts));sorter.setSelection(Arrays.asList(sorts).indexOf(sortMode));half(filters,sorter);root.addView(filters,new LinearLayout.LayoutParams(-1,dp(44)));
@@ -380,7 +381,107 @@ public final class MainActivity extends Activity {
     private void savePatch(JSONObject patch,boolean pricesChanged){if(!online||current==null)return;if(busy){error("Not saved",new IOException("Another operation is running. Please reopen the card and retry your changes."));return;}String id=current.optString("id");run("Saving changes…",()->api.patch(id,patch),row->{replaceDeck(row);showCollection();if(pricesChanged)refreshPrices();});}
     private void versions(JSONObject card,int copy){if(!online||busy)return;JSONObject original=card;run("Loading paper printings…",()->{JSONObject first=api.scry("/cards/"+Api.enc(original.getString("set"))+"/"+Api.enc(original.getString("number")),null);String next=first.optString("prints_search_uri");ArrayList<JSONObject> opts=new ArrayList<>();for(int page=0;!next.isEmpty()&&page<12;page++){JSONObject j=api.scry(next,null);JSONArray a=j.getJSONArray("data");for(int i=0;i<a.length();i++){JSONObject p=a.getJSONObject(i);if("en".equals(p.optString("lang"))&&p.optJSONArray("games")!=null&&p.optJSONArray("games").toString().contains("\"paper\""))opts.add(p);}next=j.optBoolean("has_more")?j.optString("next_page"):"";if(!next.isEmpty())Thread.sleep(150);}return opts;},opts->{String[] names=new String[opts.size()+1];names[0]="Restore original Forge printing";for(int i=0;i<opts.size();i++){JSONObject p=opts.get(i);names[i+1]=p.optString("set_name")+" · #"+p.optString("collector_number")+" · "+p.optString("released_at");}new PrivacyDialogBuilder().setTitle(card.optString("name")+" · select printing").setItems(names,(d,i)->{try{if(i==0){savePatch(Api.obj(DeckLogic.version(card,copy),JSONObject.NULL),true);return;}confirmPrinting(card,copy,opts.get(i-1));}catch(Exception e){error("Printing failed",e);}}).setNegativeButton("Cancel",null).show();info("Synced · "+now());});}
     private void confirmPrinting(JSONObject card,int copy,JSONObject p){LinearLayout box=column();box.setPadding(dp(16),dp(8),dp(16),dp(8));ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);box.addView(image,new LinearLayout.LayoutParams(-1,dp(200)));loadArt(image,art(p));box.addView(text(p.optString("set_name")+" #"+p.optString("collector_number"),15,0xfff1f3f0));Spinner f=new Spinner(this);JSONArray fs=p.optJSONArray("finishes");ArrayList<String> finishes=new ArrayList<>();if(fs!=null)for(int i=0;i<fs.length();i++)finishes.add(fs.optString(i));if(finishes.isEmpty())return;f.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,finishes));box.addView(f);new PrivacyDialogBuilder().setTitle("Confirm artwork and finish").setView(box).setNegativeButton("Cancel",null).setPositiveButton("Use printing",(d,w)->{try{savePatch(Api.obj(DeckLogic.version(card,copy),Api.obj("set",p.getString("set"),"number",p.getString("collector_number"),"finish",f.getSelectedItem().toString())),true);}catch(Exception e){error("Printing failed",e);}}).show();}
-    private void menu(){if(busy){info("An operation is in progress.");return;}String[] opts=online?new String[]{"Refresh cloud","Refresh market prices","Import Forge deck / backup","Export full deck backup","Save encrypted offline copy","Sign out",privacyLabel(),"Check for updates",sessionVault.exists()?"Disable fingerprint login":"Enable fingerprint login","Lock app","Update notifications: "+(UpdateAlerts.enabled(this)&&UpdateAlerts.allowed(this)?"ON":"OFF")}:new String[]{"Lock offline copy",privacyLabel()};new PrivacyDialogBuilder().setTitle("Collection tools").setItems(opts,(d,w)->{if(!online){if(w==1){togglePrivacy();return;}clearPrivate();showLogin();return;}switch(w){case 0:refresh(true);break;case 1:refreshPrices();break;case 2:pickImport();break;case 3:exportBackup();break;case 4:saveOffline();break;case 5:signOutLocal();break;case 6:togglePrivacy();break;case 7:checkUpdates();break;case 8:if(sessionVault.exists())forgetLogin();else rememberLogin();break;case 9:lockLogin();break;case 10:toggleUpdateAlerts();break;}}).show();}
+    // Themed, scrollable tools sheet; existing action methods remain the source of truth.
+    private GradientDrawable sheetBackground(){GradientDrawable d=new GradientDrawable();d.setColor(bg);float r=dp(24);d.setCornerRadii(new float[]{r,r,r,r,0,0,0,0});return d;}
+    private void toolSection(LinearLayout parent,String name){
+        TextView label=boldText(name,12,accent);label.setPadding(dp(5),dp(15),dp(5),dp(5));parent.addView(label);
+    }
+    private LinearLayout toolGroup(LinearLayout parent){
+        LinearLayout group=column();group.setBackground(round(panel,blend(panel,accent,.24f)));group.setClipToOutline(true);parent.addView(group,new LinearLayout.LayoutParams(-1,-2));return group;
+    }
+    private void toolSeparator(LinearLayout group){
+        if(group.getChildCount()==0)return;View line=new View(this);line.setBackgroundColor(blend(panel,accent,.16f));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(1));lp.setMargins(dp(48),0,dp(12),0);group.addView(line,lp);
+    }
+    private void toolAction(Dialog sheet,Runnable action){
+        if(busy){sheet.dismiss();info("Wait for sync, then open Tools again.");return;}
+        sheet.dismiss();action.run();
+    }
+    private void toolRow(LinearLayout group,Dialog sheet,String glyph,String label,String subtitle,Boolean checked,boolean danger,Runnable action){
+        toolSeparator(group);
+        LinearLayout row=horizontal();row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(12),dp(9),dp(12),dp(9));row.setMinimumHeight(dp(60));
+        int tone=danger?0xffffa7a7:accent;
+        android.content.res.ColorStateList ripple=android.content.res.ColorStateList.valueOf(blend(panel,tone,.20f));
+        row.setBackground(new android.graphics.drawable.RippleDrawable(ripple,null,new android.graphics.drawable.ColorDrawable(Color.WHITE)));
+        ToolGlyph symbol=new ToolGlyph(glyph,tone);symbol.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);row.addView(symbol,new LinearLayout.LayoutParams(dp(25),dp(25)));
+        LinearLayout labels=column();labels.setPadding(dp(12),0,dp(8),0);row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+        TextView title=boldText(label,15,danger?tone:0xfff4f7f1);title.setPadding(0,0,0,0);labels.addView(title);
+        TextView note=text(subtitle,12,0xffb7c8b9);note.setPadding(0,dp(2),0,0);labels.addView(note);
+        if(checked!=null){
+            Switch toggle=new Switch(this);toggle.setShowText(false);toggle.setChecked(checked);toggle.setContentDescription(label);
+            int[][] states={{android.R.attr.state_checked},{}};
+            toggle.setThumbTintList(new android.content.res.ColorStateList(states,new int[]{accent,0xffb6c0b7}));
+            toggle.setTrackTintList(new android.content.res.ColorStateList(states,new int[]{blend(panel,accent,.55f),0xff57635a}));
+            row.addView(toggle,new LinearLayout.LayoutParams(-2,-2));
+            toggle.setOnClickListener(v->{toggle.setChecked(checked);toolAction(sheet,action);});
+            row.setOnClickListener(v->toolAction(sheet,action));
+        }else{
+            if(!danger){TextView arrow=text("›",22,accent);arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);row.addView(arrow);}
+            row.setOnClickListener(v->toolAction(sheet,action));
+        }
+        row.setFocusable(true);group.addView(row,new LinearLayout.LayoutParams(-1,-2));
+    }
+    private final class ToolGlyph extends View {
+        final String kind;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        ToolGlyph(String kind,int color){super(MainActivity.this);this.kind=kind;p.setColor(color);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.7f);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);}
+        private void lines(Canvas c,float... xy){Path path=new Path();path.moveTo(xy[0],xy[1]);for(int i=2;i<xy.length;i+=2)path.lineTo(xy[i],xy[i+1]);c.drawPath(path,p);}
+        @Override protected void onDraw(Canvas c){
+            super.onDraw(c);float scale=Math.min(getWidth(),getHeight())/24f;c.save();c.translate((getWidth()-24*scale)/2,(getHeight()-24*scale)/2);c.scale(scale,scale);
+            switch(kind){
+                case "sync":c.drawArc(4,4,20,20,190,150,false,p);c.drawArc(4,4,20,20,10,150,false,p);lines(c,19,4,19,9,14,9);lines(c,5,20,5,15,10,15);break;
+                case "price":lines(c,3,3,12,3,21,12,12,21,3,12,3,3);c.drawCircle(7.5f,7.5f,1.2f,p);break;
+                case "import":lines(c,12,3,12,15,8,11);lines(c,12,15,16,11);lines(c,4,15,4,20,20,20,20,15);break;
+                case "export":lines(c,12,15,12,3,8,7);lines(c,12,3,16,7);lines(c,4,15,4,20,20,20,20,15);break;
+                case "offline":c.drawRoundRect(6,2,18,22,2,2,p);lines(c,9,12,11,14,15,10);c.drawLine(10,19,14,19,p);break;
+                case "lock":c.drawRoundRect(4,10,20,21,2,2,p);c.drawArc(7,3,17,13,180,180,false,p);c.drawLine(7,8,7,10,p);c.drawLine(17,8,17,10,p);c.drawCircle(12,15,1,p);c.drawLine(12,16,12,18,p);break;
+                case "finger":c.drawArc(3,3,21,21,205,210,false,p);c.drawArc(6,6,18,18,185,230,false,p);c.drawArc(9,9,15,15,180,225,false,p);lines(c,12,12,12,16,10,21);lines(c,6,13,6,16,5,18);lines(c,18,13,18,16,16,21);break;
+                case "privacy":lines(c,12,2,20,5,20,12,18,17,12,22,6,17,4,12,4,5,12,2);lines(c,8,12,11,15,16,9);break;
+                case "update":c.drawRoundRect(5,2,19,22,2,2,p);lines(c,12,17,12,7,8,11);lines(c,12,7,16,11);break;
+                case "bell":lines(c,4,17,6,14,6,9);c.drawArc(6,3,18,15,180,180,false,p);lines(c,18,9,18,14,20,17,4,17);c.drawArc(10,17,14,21,0,180,false,p);break;
+                case "exit":lines(c,11,3,4,3,4,21,11,21);lines(c,9,12,21,12,17,8);lines(c,21,12,17,16);break;
+                default:c.drawCircle(12,12,8,p);break;
+            }c.restore();
+        }
+    }
+    private void confirmToolSignOut(){
+        new PrivacyDialogBuilder().setTitle("Sign out?").setMessage("This removes your saved login from this phone. Your decks and encrypted offline copy remain unchanged. You will need your password and authenticator to sign in again.").setNegativeButton("Cancel",null).setPositiveButton("Sign out",(d,w)->signOutLocal()).show();
+    }
+    private void menu(){
+        if(busy){info("An operation is in progress.");return;}
+        if(toolsDialog!=null&&toolsDialog.isShowing())return;
+        Dialog sheet=new Dialog(this);toolsDialog=sheet;sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout body=column();body.setBackground(sheetBackground());body.setPadding(dp(16),dp(10),dp(16),dp(12));
+        View handle=new View(this);handle.setBackground(round(blend(panel,accent,.45f),blend(panel,accent,.45f)));LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(dp(36),dp(4));hp.gravity=Gravity.CENTER_HORIZONTAL;hp.bottomMargin=dp(10);body.addView(handle,hp);
+        LinearLayout header=horizontal();header.setGravity(Gravity.CENTER_VERTICAL);LinearLayout headings=column();header.addView(headings,new LinearLayout.LayoutParams(0,-2,1));
+        TextView title=boldText("Collection tools",22,0xfff4f7f1);title.setPadding(0,0,0,0);headings.addView(title);TextView subtitle=text(online?"Manage your collection and app":"Offline collection · read-only",13,0xffb7c8b9);headings.addView(subtitle);
+        Button close=compactButton("Close",sheet::dismiss);close.setTextSize(12);header.addView(close,new LinearLayout.LayoutParams(dp(64),dp(44)));body.addView(header);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(false);scroll.setClipToPadding(false);LinearLayout sections=column();sections.setPadding(0,0,0,dp(10));scroll.addView(sections,new ScrollView.LayoutParams(-1,-2));body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        if(online){
+            toolSection(sections,"COLLECTION");LinearLayout collection=toolGroup(sections);
+            toolRow(collection,sheet,"sync","Sync collection","Get the latest cloud changes",null,false,()->refresh(true));
+            toolRow(collection,sheet,"price","Update prices","Refresh current market values",null,false,this::refreshPrices);
+            toolRow(collection,sheet,"import","Import deck or backup","Forge deck or saved backup",null,false,this::pickImport);
+            toolRow(collection,sheet,"export","Export backup","Save a full copy of your decks",null,false,this::exportBackup);
+            toolRow(collection,sheet,"offline","Save offline copy","Encrypted, read-only access",null,false,this::saveOffline);
+        }
+        toolSection(sections,"SECURITY");LinearLayout security=toolGroup(sections);
+        if(online){
+            toolRow(security,sheet,"lock","Lock app","Return to the login screen",null,false,this::lockLogin);
+            boolean remembered=sessionVault.exists();toolRow(security,sheet,"finger","Fingerprint login",remembered?"Enabled on this phone":"Use your fingerprint to sign in",remembered,false,()->{if(sessionVault.exists())forgetLogin();else rememberLogin();});
+        }else toolRow(security,sheet,"lock","Lock offline copy","Return to the login screen",null,false,()->{clearPrivate();showLogin();});
+        toolRow(security,sheet,"privacy","Privacy mode",privacyMode?"Screenshots blocked":"Screenshots allowed",privacyMode,false,this::togglePrivacy);
+        if(online){
+            toolSection(sections,"APP");LinearLayout app=toolGroup(sections);
+            toolRow(app,sheet,"update","Check for updates","Installed version "+BuildConfig.VERSION_NAME,null,false,this::checkUpdates);
+            boolean alerts=UpdateAlerts.enabled(this)&&UpdateAlerts.allowed(this);toolRow(app,sheet,"bell","Update notifications",alerts?"Notify me about new versions":UpdateAlerts.enabled(this)?"Permission needed":"Notifications disabled",alerts,false,this::toggleUpdateAlerts);
+            toolSection(sections,"ACCOUNT");LinearLayout account=toolGroup(sections);
+            toolRow(account,sheet,"exit","Sign out","Remove saved login from this phone",null,true,this::confirmToolSignOut);
+        }
+        sheet.setContentView(body);sheet.setCancelable(true);sheet.setCanceledOnTouchOutside(true);
+        sheet.setOnDismissListener(d->{openDialogs.remove(sheet);if(toolsDialog==sheet)toolsDialog=null;});
+        Window w=sheet.getWindow();if(w!=null){w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setDimAmount(.55f);w.setGravity(Gravity.BOTTOM);protect(w);}
+        sheet.show();openDialogs.add(sheet);updateScreenshotProtection();
+        if(w!=null){int available=getWindow().getDecorView().getHeight();if(available<=0)available=getResources().getDisplayMetrics().heightPixels;w.setLayout(-1,Math.min(dp(online?740:340),Math.round(available*.88f)));w.setGravity(Gravity.BOTTOM);}
+    }
     private void saveOffline(){if(!online||busy)return;try{String s=Api.obj("saved_at",new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.ROOT).format(new Date()),"decks",decks).toString();busy=true;vault.save(s,new OfflineVault.Result(){public void success(String t){busy=false;info(t);}public void fail(String s){busy=false;info(s);}});}catch(Exception e){busy=false;error("Offline copy failed",e);}}
     private void pickImport(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);try{externalRequest=true;startActivityForResult(i,IMPORT);}catch(Exception e){externalRequest=false;error("File picker unavailable",e);}}
     private void exportBackup(){if(current==null)return;try{exportText=Api.obj("format","mtg-cloud-v1","title",current.getString("title"),"cards",cards(),"state",state()).toString(2);Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"mtg-collection-backup.json");externalRequest=true;startActivityForResult(i,EXPORT);}catch(Exception e){externalRequest=false;error("Backup failed",e);}}
