@@ -590,7 +590,7 @@ public final class MainActivity extends Activity {
             Runnable rebuild=()->{filtered.clear();labels.clear();String q=search.getText().toString().toLowerCase(Locale.ROOT).trim();for(JSONObject p:options){
                 String label=p.optString("set_name")+" · "+p.optString("set").toUpperCase(Locale.ROOT)+" #"+p.optString("collector_number")+" · "+p.optString("released_at");
                 if(!label.toLowerCase(Locale.ROOT).contains(q))continue;filtered.add(p);labels.add((PurchaseLogic.printingScore(p.optString("set"),p.optString("collector_number"),scanLines)>=90?"Possible photo match · ":"")+label);
-            }adapter.notifyDataSetChanged();};rebuild();
+            }adapter.notifyDataSetChanged();};rebuild.run();
             search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){rebuild.run();}public void afterTextChanged(Editable e){}});
             AlertDialog choice=new PrivacyDialogBuilder().setTitle("Select exact printing").setView(body).setNegativeButton("Back",(d,w)->purchaseEditor(deckId,card,copy,selected,entered,scanLines)).create();
             results.setOnItemClickListener((p,v,pos,id)->{JSONObject picked=filtered.get(pos);choice.dismiss();purchaseEditor(deckId,card,copy,picked,entered,scanLines);});showProtectedDialog(choice);
