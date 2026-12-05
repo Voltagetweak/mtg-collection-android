@@ -424,7 +424,7 @@ public final class MainActivity extends Activity {
             row.setBackground(round(full?blend(panel,0xff32764d,.32f):panel,full?0xffa6dba4:blend(panel,accent,.34f)));
             int cols=Math.max(1,Math.min(4,(getResources().getConfiguration().screenWidthDp-20)/158));
             int artHeight=Math.min(220,Math.max(135,(int)(((getResources().getConfiguration().screenWidthDp-20-(cols-1)*8)/(float)cols-16)*1.39f)));
-            if(grid)row.setLayoutParams(new AbsListView.LayoutParams(-1,dp(6)*2+dp(artHeight)+dp(tileLineHeight(14,2))+dp(tileLineHeight(11,1))*2+dp(tileLineHeight(13,1))+dp(44)*(offline?1:2)));
+            if(grid)row.setLayoutParams(new AbsListView.LayoutParams(-1,dp(6)*2+dp(artHeight)+dp(tileLineHeight(14,2))+dp(tileLineHeight(11,1))*2+dp(tileLineHeight(13,1))+dp(44)));
             ImageView image=new ImageView(MainActivity.this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
             row.addView(image,new LinearLayout.LayoutParams(grid?-1:dp(72),dp(grid?artHeight:105)));
             image.setContentDescription(c.optString("name")+" artwork; open card details");image.setOnClickListener(w->details(c));image.setFocusable(false);loadArt(image,art(meta));
@@ -441,7 +441,6 @@ public final class MainActivity extends Activity {
             }else{
                 TextView ownership=text(count+"/"+qty+" owned"+(online&&qty>1?" · edit":"") ,12,full?0xffb8e6b3:accent);ownership.setGravity(Gravity.CENTER_VERTICAL);col.addView(ownership,new LinearLayout.LayoutParams(-1,dp(44)));if(online){ownership.setOnClickListener(w->details(c));ownership.setFocusable(false);}
             }
-            if(!offline){Button link=marketButton(meta,v.optString("set"),v.optString("number"));col.addView(link,new LinearLayout.LayoutParams(-1,dp(44)));}
             row.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);row.setClickable(false);return row;
         }
     }
