@@ -1,0 +1,46 @@
+package com.voltagetweak.mtgcollection;
+
+import android.util.Base64;
+import org.json.*;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import javax.net.ssl.HttpsURLConnection;
+import java.util.*;
+
+/** No credentials are persisted. HTTPS only; never forward credentials to other origins. */
+final class Api {
+    private String access, refresh;
+    private long expiresAt;
+    private final String base=BuildConfig.SUPABASE_URL, key=BuildConfig.SUPABASE_KEY;
+    static JSONObject obj(Object... pairs) throws JSONException { JSONObject o=new JSONObject(); for(int i=0;i<pairs.length;i+=2)o.put((String)pairs[i],pairs[i+1]);return o; }
+    static String enc(String s) throws Exception { return URLEncoder.encode(s,"UTF-8").replace("+","%20"); }
+    private Object request(String url,String method,JSONObject body,boolean cloud,String bearer,String prefer) throws Exception {
+        URI uri=URI.create(url); String host=uri.getHost();
+        if(!"https".equals(uri.getScheme())||uri.getUserInfo()!=null||uri.getPort()!=-1)throw new IOException("Unsafe endpoint");
+        if(cloud?!URI.create(base).getHost().equals(host):!("api.scryfall.com".equals(host)||"api.frankfurter.dev".equals(host)))throw new IOException("Unexpected endpoint");
+        HttpsURLConnection c=(HttpsURLConnection)uri.toURL().openConnection();
+        c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(20000);c.setRequestMethod(method);
+        c.setRequestProperty("Accept","application/json");c.setRequestProperty("User-Agent","MTGCollectionManager/0.2 (personal collection)");
+        if(cloud){if(!key.startsWith("sb_publishable_"))throw new IOException("App setup: publishable key missing");c.setRequestProperty("apikey",key);if(bearer!=null)c.setRequestProperty("Authorization","Bearer "+bearer);if(prefer!=null)c.setRequestProperty("Prefer",prefer);}
+        try { if(body!=null){byte[] bytes=body.toString().getBytes(StandardCharsets.UTF_8);c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");try(OutputStream out=c.getOutputStream()){out.write(bytes);}}
+            int status=c.getResponseCode();InputStream in=status>=200&&status<300?c.getInputStream():c.getErrorStream();String raw=in==null?"":read(in,8_000_000);
+            if(status<200||status>=300){String message="HTTP "+status;try{JSONObject e=new JSONObject(raw);String code=e.optString("error_code",e.optString("code",""));if(code.matches("[a-zA-Z0-9_]{1,80}"))message+=" ("+code+")";}catch(Exception ignored){}throw new IOException(message);}
+            if(raw.trim().isEmpty())return new JSONObject();return new JSONTokener(raw).nextValue();
+        }finally{c.disconnect();}
+    }
+    static String read(InputStream input,int limit)throws IOException{try(InputStream in=input;ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>limit)throw new IOException("File or response too large");out.write(buf,0,n);}return out.toString("UTF-8");}}
+    private JSONObject auth(String path,String method,JSONObject body,String token)throws Exception{return (JSONObject)request(base+"/auth/v1"+path,method,body,true,token,null);}
+    private void session(JSONObject j)throws Exception{String a=j.getString("access_token"),r=j.getString("refresh_token");if(a.isEmpty()||r.isEmpty())throw new IOException("Invalid session");access=a;refresh=r;expiresAt=System.currentTimeMillis()+j.optLong("expires_in",3600)*1000L;}
+    String signIn(String email,String password)throws Exception{clear();try{session(auth("/token?grant_type=password","POST",obj("email",email,"password",password),null));JSONObject u=auth("/user","GET",null,access);JSONArray factors=u.optJSONArray("factors");if(factors!=null)for(int i=0;i<factors.length();i++){JSONObject f=factors.getJSONObject(i);if("totp".equals(f.optString("factor_type"))&&"verified".equals(f.optString("status")))return f.getString("id");}throw new IOException("Set up your authenticator in the existing web app first");}catch(Exception e){clear();throw e;}}
+    void verify(String factor,String code)throws Exception{if(!factor.matches("[a-fA-F0-9-]{36}")||!code.matches("[0-9]{6}"))throw new IOException("Invalid authenticator input");JSONObject challenge=auth("/factors/"+factor+"/challenge","POST",obj(),access);session(auth("/factors/"+factor+"/verify","POST",obj("challenge_id",challenge.getString("id"),"code",code),access));requireAal2();}
+    private void requireAal2()throws Exception{if(access==null)throw new IOException("Sign in first");String[] p=access.split("\\.");if(p.length!=3||!"aal2".equals(new JSONObject(new String(Base64.decode(p[1],Base64.URL_SAFE|Base64.NO_WRAP|Base64.NO_PADDING),StandardCharsets.UTF_8)).optString("aal")))throw new IOException("Two-factor authentication required");}
+    private String token()throws Exception{requireAal2();if(System.currentTimeMillis()+60000>=expiresAt){session(auth("/token?grant_type=refresh_token","POST",obj("refresh_token",refresh),null));requireAal2();}return access;}
+    JSONArray decks()throws Exception{return (JSONArray)request(base+"/rest/v1/mtg_decks?select=id,title,cards,state,updated_at&order=title","GET",null,true,token(),null);}
+    JSONObject patch(String id,JSONObject patch)throws Exception{Object r=request(base+"/rest/v1/rpc/mtg_patch","POST",obj("p_id",id,"p_patch",patch),true,token(),null);return r instanceof JSONArray?((JSONArray)r).getJSONObject(0):(JSONObject)r;}
+    JSONObject add(JSONObject deck)throws Exception{JSONObject body=obj("title",deck.getString("title"),"cards",deck.getJSONArray("cards"),"state",deck.optJSONObject("state")!=null?deck.getJSONObject("state"):obj());return ((JSONArray)request(base+"/rest/v1/mtg_decks?select=id,title,cards,state,updated_at","POST",body,true,token(),"return=representation")).getJSONObject(0);}
+    void signOut(){try{if(access!=null)auth("/logout?scope=local","POST",obj(),access);}catch(Exception ignored){}finally{clear();}}
+    void clear(){access=null;refresh=null;expiresAt=0;}
+    JSONObject scry(String path,JSONObject body)throws Exception{String url=path.startsWith("https://")?path:"https://api.scryfall.com"+path;return (JSONObject)request(url,body==null?"GET":"POST",body,false,null,null);}
+    double fx()throws Exception{return ((JSONObject)request("https://api.frankfurter.dev/v1/latest?base=EUR&symbols=NOK","GET",null,false,null,null)).getJSONObject("rates").getDouble("NOK");}
+}
