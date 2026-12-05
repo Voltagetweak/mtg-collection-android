@@ -6,8 +6,8 @@ android {
         applicationId 'com.voltagetweak.mtgcollection'
         minSdk 30
         targetSdk 34
-        versionCode 4
-        versionName '0.2.2'
+        versionCode 5
+        versionName '0.2.3'
         buildConfigField 'String', 'SUPABASE_URL', '"https://vfnywafbafyxcybdemth.supabase.co"'
         def publicKey = providers.gradleProperty('MTG_PUBLIC_KEY').orElse(providers.environmentVariable('MTG_PUBLIC_KEY')).orElse('').get()
         if (publicKey && !(publicKey ==~ /sb_publishable_[A-Za-z0-9_-]+/)) throw new GradleException('Use a Supabase publishable key only')
