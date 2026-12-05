@@ -27,7 +27,7 @@ public class PurchaseLogicTest {
         assertEquals(22.75,patch.getDouble("paid:Forest"),0.001);
         assertEquals("foil",patch.getJSONObject("version:Forest#1").getString("finish"));
         assertFalse(patch.has("Forest#0"));assertFalse(patch.has("Forest#2"));
-        assertEquals(3,patch.length());
+        assertEquals(4,patch.length());assertFalse(patch.getBoolean("ordered:Forest#1"));
         assertFalse(state.has("Forest#1"));
     }
     @Test public void unknownPriceLeavesExistingTotalAndZeroIsValid()throws Exception{
@@ -35,6 +35,18 @@ public class PurchaseLogicTest {
         JSONObject state=new JSONObject().put("paid:Forest",20);
         assertFalse(PurchaseLogic.patch(card,0,state,null," ").has("paid:Forest"));
         assertEquals(20,PurchaseLogic.patch(card,0,state,null,"0").getDouble("paid:Forest"),0.001);
+    }
+    @Test public void orderedCopiesAreNotOwnedOrMissing()throws Exception{
+        JSONObject card=new JSONObject().put("name","Forest").put("qty",3);
+        JSONObject state=new JSONObject().put("Forest#0",true).put("ordered:Forest#1",true);
+        assertEquals(1,DeckLogic.owned(card,state));
+        assertEquals(1,DeckLogic.ordered(card,state));
+        assertFalse(DeckLogic.missing(card,1,state));
+        assertTrue(DeckLogic.missing(card,2,state));
+        try{PurchaseLogic.patch(card,1,state,null,"5");fail("already ordered");}catch(IllegalArgumentException expected){}
+        state.put("Forest#1",true);
+        assertEquals(0,DeckLogic.ordered(card,state));
+        assertEquals(2,DeckLogic.owned(card,state));
     }
     @Test public void rejectsDuplicateAndInvalidAmount()throws Exception{
         JSONObject card=new JSONObject().put("name","Forest").put("qty",1);
