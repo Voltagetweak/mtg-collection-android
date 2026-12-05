@@ -170,6 +170,7 @@ public final class MainActivity extends Activity {
     private void toggleShopping(){if(busy){info("Wait for the current sync, then switch mode.");return;}shopping=!shopping;if(list!=null)list.setSelection(0);showCollection();}
     private void quickOwnership(JSONObject card){
         if(!online||current==null||busy){info("Wait for sync before changing ownership.");return;}
+        if(shopping){startPurchase(card,Collections.emptyList());return;}
         if(card.optInt("qty")!=1){details(card);return;}
         try{String key=DeckLogic.key(card,0);savePatch(Api.obj(key,!state().optBoolean(key)),false);}catch(Exception e){error("Ownership not saved",e);}
     }
@@ -330,7 +331,7 @@ public final class MainActivity extends Activity {
         adapter=new CardAdapter();
         if(gridView&&!shopping){GridView grid=new GridView(this);grid.setNumColumns(GridView.AUTO_FIT);grid.setColumnWidth(dp(148));grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);grid.setHorizontalSpacing(dp(8));grid.setVerticalSpacing(dp(8));list=grid;}
         else{ListView rows=new ListView(this);rows.setDivider(new android.graphics.drawable.ColorDrawable(bg));rows.setDividerHeight(dp(7));list=rows;}
-        list.setAdapter(adapter);root.addView(list,new LinearLayout.LayoutParams(-1,0,1));list.setOnItemClickListener((p,v,pos,id)->details(adapter.items.get(pos)));
+        list.setAdapter(adapter);root.addView(list,new LinearLayout.LayoutParams(-1,0,1));list.setOnItemClickListener((p,v,pos,id)->{JSONObject card=adapter.items.get(pos);if(shopping&&online)startPurchase(card,Collections.emptyList());else details(card);});
         if(anchor>0&&adapter.getCount()>0)list.setSelection(Math.min(anchor,adapter.getCount()-1));
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int st,int before,int count){query=s.toString();adapter.rebuild();}public void afterTextChanged(Editable e){}});
         filter.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){if(!shopping){String next=(String)p.getItemAtPosition(pos);if(!mode.equals(next)){mode=next;adapter.rebuild();}}}});
@@ -361,12 +362,14 @@ public final class MainActivity extends Activity {
             JSONObject c=items.get(pos);int count=DeckLogic.owned(c,state()),qty=c.optInt("qty");boolean full=qty>0&&count>=qty;boolean grid=gridView&&!shopping;
             LinearLayout row=grid?column():horizontal();row.setGravity(grid?Gravity.TOP:Gravity.CENTER_VERTICAL);row.setPadding(dp(8),dp(6),dp(8),dp(6));row.setBackground(round(full?blend(panel,0xff32764d,.32f):panel,full?0xffa6dba4:blend(panel,accent,.34f)));
             ImageView image=new ImageView(MainActivity.this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            row.addView(image,new LinearLayout.LayoutParams(grid?-1:dp(62),dp(grid?190:88)));loadArt(image,art(printing(c,0)));image.setContentDescription(c.optString("name")+" artwork");
+            row.addView(image,new LinearLayout.LayoutParams(grid?-1:dp(62),dp(grid?190:88)));image.setContentDescription(c.optString("name")+" artwork");
             LinearLayout col=column();if(!grid)col.setPadding(dp(10),0,0,0);row.addView(col,new LinearLayout.LayoutParams(grid?-1:0,-2,grid?0:1));
             TextView title=boldText(c.optString("name"),grid?14:16,0xfff1f3f0);if(grid){title.setMinLines(2);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);}col.addView(title);
-            JSONObject v=actual(c,0);TextView printingLabel=text(v.optString("set").toUpperCase(Locale.ROOT)+" #"+v.optString("number")+(qty>1?" · first copy":""),11,0xffc3cec4);printingLabel.setMaxLines(1);printingLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);col.addView(printingLabel);
-            double p=price(printing(c,0),v);col.addView(boldText(Double.isFinite(p)?currency(p)+(qty>1?" / first copy":""):"Price unavailable",13,accent));
-            if(online&&qty==1){
+            int shown=0;if(shopping)for(int i=0;i<qty;i++)if(!state().optBoolean(DeckLogic.key(c,i))){shown=i;break;}
+            loadArt(image,art(printing(c,shown)));JSONObject v=actual(c,shown);TextView printingLabel=text(v.optString("set").toUpperCase(Locale.ROOT)+" #"+v.optString("number")+(qty>1?" · copy "+(shown+1):""),11,0xffc3cec4);printingLabel.setMaxLines(1);printingLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);col.addView(printingLabel);
+            double p=price(printing(c,shown),v);col.addView(boldText(Double.isFinite(p)?currency(p)+(qty>1?" / copy":""):"Price unavailable",13,accent));
+            if(online&&shopping&&!full){Button buy=compactButton("Record purchase",()->startPurchase(c,Collections.emptyList()));buy.setFocusable(false);col.addView(buy);if(qty>1)col.addView(text(count+"/"+qty+" owned",12,accent));}
+            else if(online&&qty==1){
                 CheckBox check=new CheckBox(MainActivity.this);check.setText(full?"Owned":"Mark owned");check.setTextColor(0xffeaf2e8);check.setTextSize(13);check.setButtonTintList(android.content.res.ColorStateList.valueOf(accent));check.setChecked(full);check.setFocusable(false);check.setMinHeight(dp(44));check.setContentDescription(c.optString("name")+(full?", owned; uncheck to remove":", mark owned"));
                 check.setOnClickListener(w->{check.setChecked(full);quickOwnership(c);});col.addView(check);
             }else{
@@ -485,7 +488,99 @@ public final class MainActivity extends Activity {
     private void saveOffline(){if(!online||busy)return;try{String s=Api.obj("saved_at",new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.ROOT).format(new Date()),"decks",decks).toString();busy=true;vault.save(s,new OfflineVault.Result(){public void success(String t){busy=false;info(t);}public void fail(String s){busy=false;info(s);}});}catch(Exception e){busy=false;error("Offline copy failed",e);}}
     private void pickImport(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);try{externalRequest=true;startActivityForResult(i,IMPORT);}catch(Exception e){externalRequest=false;error("File picker unavailable",e);}}
     private void exportBackup(){if(current==null)return;try{exportText=Api.obj("format","mtg-cloud-v1","title",current.getString("title"),"cards",cards(),"state",state()).toString(2);Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType("application/json");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,"mtg-collection-backup.json");externalRequest=true;startActivityForResult(i,EXPORT);}catch(Exception e){externalRequest=false;error("Backup failed",e);}}
-    private void scan(){if(busy||offline){info("Online scan is available after signing in.");return;}try{File dir=new File(getCacheDir(),"scan");if(!dir.exists()&&!dir.mkdirs())throw new IOException("Unable to create photo directory");purgePhotos();scanFile=File.createTempFile("card-",".jpg",dir);scanUri=FileProvider.getUriForFile(this,BuildConfig.APPLICATION_ID+".photos",scanFile);Intent i=new Intent(MediaStore.ACTION_IMAGE_CAPTURE);i.putExtra(MediaStore.EXTRA_OUTPUT,scanUri);i.setClipData(ClipData.newRawUri("card image",scanUri));i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);externalRequest=true;startActivityForResult(i,SCAN);}catch(Exception e){externalRequest=false;purgePhotos();error("Camera unavailable",e);}}
-    @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);externalRequest=false;if(req==UPDATE_PERMISSION){if(online&&getPackageManager().canRequestPackageInstalls())timer.postDelayed(()->{if(online&&resumed)requestUpdateInstall();},400);else info("Installation permission not granted; no update installed.");return;}if(req==SCAN){if(result==RESULT_OK&&scanUri!=null&&online){try{revokeUriPermission(scanUri,Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);InputImage image=InputImage.fromFilePath(this,scanUri);info("Reading card text on your phone…");com.google.mlkit.vision.text.TextRecognizer scanner=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);scanner.process(image).addOnSuccessListener(t->scanResults(t.getText())).addOnFailureListener(e->error("Scan failed",e)).addOnCompleteListener(t->{scanner.close();purgePhotos();scanUri=null;});}catch(Exception e){purgePhotos();error("Scan failed",e);}}else purgePhotos();return;}if(result!=RESULT_OK||data==null||data.getData()==null||!online)return;Uri uri=data.getData();if(req==IMPORT){run("Reading deck…",()->{try(InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new IOException("Cannot read file");String raw=Api.read(in,2_000_000);return raw.trim().startsWith("{")?DeckLogic.validate(new JSONObject(raw)):DeckLogic.parseForge(raw);}},deck->{info("Deck ready to import");new PrivacyDialogBuilder().setTitle("Import private deck?").setMessage(deck.optString("title")+"\nThis creates a new deck; existing decks are unchanged.").setNegativeButton("Cancel",null).setPositiveButton("Import",(d,w)->run("Importing…",()->api.add(deck),row->{replaceDeck(row);showCollection();refreshPrices();})).show();});}else if(req==EXPORT&&exportText!=null){String payload=exportText;exportText=null;run("Exporting backup…",()->{try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("Cannot write backup");out.write(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));}return true;},v->info("Backup exported"));}}
-    private void scanResults(String recognized){if(!online||isFinishing())return;ArrayList<JSONObject> matches=new ArrayList<>();ArrayList<String> labels=new ArrayList<>();for(int i=0;i<decks.length();i++){JSONObject d=decks.optJSONObject(i);JSONArray ca=d.optJSONArray("cards");for(int j=0;j<ca.length();j++){JSONObject c=ca.optJSONObject(j);if(DeckLogic.scanScore(c.optString("name"),recognized)==0)continue;matches.add(d);labels.add(c.optString("name")+" · "+DeckLogic.owned(c,DeckLogic.state(d))+"/"+c.optInt("qty")+" owned\n"+d.optString("title"));}}info("Scan finished · confirm the card manually");if(labels.isEmpty()){new PrivacyDialogBuilder().setTitle("No confident match in your decks").setMessage("Try a clearer photo of the card title or search manually. No collection data was changed.").setPositiveButton("OK",null).show();return;}new PrivacyDialogBuilder().setTitle("Possible matches — verify card and artwork").setItems(labels.toArray(new String[0]),(d,i)->{current=matches.get(i);query=labels.get(i).split(" · ",2)[0];mode="All";showCollection();refreshPrices();}).setNegativeButton("Cancel",null).show();}
+    private void scan(){if(busy||!online){info("Online scan is available after signing in.");return;}try{File dir=new File(getCacheDir(),"scan");if(!dir.exists()&&!dir.mkdirs())throw new IOException("Unable to create photo directory");purgePhotos();scanFile=File.createTempFile("card-",".jpg",dir);scanUri=FileProvider.getUriForFile(this,BuildConfig.APPLICATION_ID+".photos",scanFile);Intent i=new Intent(MediaStore.ACTION_IMAGE_CAPTURE);i.putExtra(MediaStore.EXTRA_OUTPUT,scanUri);i.setClipData(ClipData.newRawUri("card image",scanUri));i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);externalRequest=true;startActivityForResult(i,SCAN);}catch(Exception e){externalRequest=false;purgePhotos();error("Camera unavailable",e);}}
+    @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);externalRequest=false;if(req==UPDATE_PERMISSION){if(online&&getPackageManager().canRequestPackageInstalls())timer.postDelayed(()->{if(online&&resumed)requestUpdateInstall();},400);else info("Installation permission not granted; no update installed.");return;}if(req==SCAN){if(result==RESULT_OK&&scanUri!=null&&online){try{revokeUriPermission(scanUri,Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);InputImage image=InputImage.fromFilePath(this,scanUri);info("Reading card text on your phone…");externalRequest=true;int scanGeneration=generation;com.google.mlkit.vision.text.TextRecognizer scanner=TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);scanner.process(image).addOnCompleteListener(task->{scanner.close();purgePhotos();scanUri=null;externalRequest=false;if(scanGeneration!=generation||!online||isFinishing()||isDestroyed())return;if(task.isSuccessful())scanResults(task.getResult());else error("Scan failed",task.getException()==null?new IOException("Unable to read card text"):task.getException());});}catch(Exception e){purgePhotos();error("Scan failed",e);}}else purgePhotos();return;}if(result!=RESULT_OK||data==null||data.getData()==null||!online)return;Uri uri=data.getData();if(req==IMPORT){run("Reading deck…",()->{try(InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new IOException("Cannot read file");String raw=Api.read(in,2_000_000);return raw.trim().startsWith("{")?DeckLogic.validate(new JSONObject(raw)):DeckLogic.parseForge(raw);}},deck->{info("Deck ready to import");new PrivacyDialogBuilder().setTitle("Import private deck?").setMessage(deck.optString("title")+"\nThis creates a new deck; existing decks are unchanged.").setNegativeButton("Cancel",null).setPositiveButton("Import",(d,w)->run("Importing…",()->api.add(deck),row->{replaceDeck(row);showCollection();refreshPrices();})).show();});}else if(req==EXPORT&&exportText!=null){String payload=exportText;exportText=null;run("Exporting backup…",()->{try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("Cannot write backup");out.write(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8));}return true;},v->info("Backup exported"));}}
+    private static final class ScanMatch {
+        final JSONObject deck,card;final int score;
+        ScanMatch(JSONObject deck,JSONObject card,int score){this.deck=deck;this.card=card;this.score=score;}
+    }
+    private void scanResults(com.google.mlkit.vision.text.Text recognized){
+        if(!online||isFinishing()||busy)return;
+        ArrayList<com.google.mlkit.vision.text.Text.Line> ordered=new ArrayList<>();
+        for(com.google.mlkit.vision.text.Text.TextBlock block:recognized.getTextBlocks())ordered.addAll(block.getLines());
+        ordered.sort(Comparator.comparingInt(l->l.getBoundingBox()==null?Integer.MAX_VALUE:l.getBoundingBox().top));
+        ArrayList<String> lines=new ArrayList<>();for(com.google.mlkit.vision.text.Text.Line line:ordered)lines.add(line.getText());
+        ArrayList<ScanMatch> matches=new ArrayList<>();
+        for(int i=0;i<decks.length();i++){JSONObject d=decks.optJSONObject(i);JSONArray ca=d.optJSONArray("cards");if(ca==null)continue;
+            for(int j=0;j<ca.length();j++){JSONObject c=ca.optJSONObject(j);if(c==null)continue;int score=PurchaseLogic.nameScore(c.optString("name"),lines);if(score>0)matches.add(new ScanMatch(d,c,score));}}
+        matches.sort((x,y)->Integer.compare(y.score,x.score));
+        info("Scan finished · confirm card and printing");
+        if(matches.isEmpty()){new PrivacyDialogBuilder().setTitle("No confident match in your decks").setMessage("Photograph one upright card in good light, including its title and bottom edge. You can also search manually. No collection data changed.").setPositiveButton("Scan again",(d,w)->scan()).setNegativeButton("Close",null).show();return;}
+        int count=Math.min(30,matches.size());String[] labels=new String[count];for(int i=0;i<count;i++){ScanMatch m=matches.get(i);int owned=DeckLogic.owned(m.card,DeckLogic.state(m.deck));labels[i]=m.card.optString("name")+" · "+owned+"/"+m.card.optInt("qty")+" owned\n"+m.deck.optString("title")+(m.score<100?" · Possible match":"");}
+        new PrivacyDialogBuilder().setTitle("Confirm scanned card").setItems(labels,(d,i)->{
+            ScanMatch m=matches.get(i);current=m.deck;query="";mode="All";showCollection();
+            if(DeckLogic.owned(m.card,state())>=m.card.optInt("qty")){details(m.card);return;}
+            startPurchase(m.card,lines);
+        }).setNegativeButton("Cancel",null).show();
+    }
+    private void startPurchase(JSONObject card,List<String> scanLines){
+        if(!online||busy||current==null){info("Wait for sync before recording a purchase.");return;}
+        ArrayList<Integer> missing=new ArrayList<>();for(int i=0;i<card.optInt("qty");i++)if(!state().optBoolean(DeckLogic.key(card,i)))missing.add(i);
+        if(missing.isEmpty()){details(card);return;}
+        String deckId=current.optString("id");
+        if(missing.size()==1){purchaseEditor(deckId,card,missing.get(0),null,"",scanLines);return;}
+        String[] labels=new String[missing.size()];for(int i=0;i<missing.size();i++){int copy=missing.get(i);JSONObject p=actual(card,copy);labels[i]="Copy "+(copy+1)+" · "+p.optString("set").toUpperCase(Locale.ROOT)+" #"+p.optString("number");}
+        new PrivacyDialogBuilder().setTitle("Which missing copy?").setItems(labels,(d,i)->purchaseEditor(deckId,card,missing.get(i),null,"",scanLines)).setNegativeButton("Cancel",null).show();
+    }
+    private boolean purchaseActive(String deckId,JSONObject card,int copy){return online&&!busy&&current!=null&&deckId.equals(current.optString("id"))&&!state().optBoolean(DeckLogic.key(card,copy));}
+    private void purchaseEditor(String deckId,JSONObject card,int copy,JSONObject selected,String entered,List<String> scanLines){
+        if(!purchaseActive(deckId,card,copy)){info("Purchase not saved. Check the current deck and copy.");return;}
+        JSONObject target=actual(card,copy);JSONObject meta=selected!=null?selected:printing(card,copy);
+        String set=selected!=null?selected.optString("set"):target.optString("set"),number=selected!=null?selected.optString("collector_number"):target.optString("number");
+        LinearLayout content=column();content.setPadding(dp(16),dp(8),dp(16),dp(12));ScrollView scroll=new ScrollView(this);scroll.addView(content);
+        ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);content.addView(image,new LinearLayout.LayoutParams(-1,dp(200)));loadArt(image,art(meta));
+        content.addView(boldText(card.optString("name"),18,0xfff1f3f0));content.addView(text("Copy "+(copy+1)+" · "+set.toUpperCase(Locale.ROOT)+" #"+number+(meta!=null?" · "+meta.optString("set_name"):""),13,accent));
+        if(!scanLines.isEmpty())content.addView(text(PurchaseLogic.printingScore(set,number,scanLines)>=90?"Possible set / number match from photo. Verify the artwork and finish.":"Printing not confirmed by photo. Verify set, number and finish.",12,0xffc3cec4));
+        ArrayList<String> finishes=new ArrayList<>();JSONArray fs=meta==null?null:meta.optJSONArray("finishes");if(fs!=null)for(int i=0;i<fs.length();i++){String v=fs.optString(i);if(Arrays.asList("nonfoil","foil","etched").contains(v)&&!finishes.contains(v))finishes.add(v);}
+        String originalFinish=target.optString("finish","unspecified");if(selected==null&&!finishes.contains(originalFinish))finishes.add(0,originalFinish);if(finishes.isEmpty())finishes.add("unspecified");
+        content.addView(text("Finish",13,accent));Spinner finish=new Spinner(this);finish.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,finishes));if(selected==null&&finishes.contains(originalFinish))finish.setSelection(finishes.indexOf(originalFinish));content.addView(finish);
+        TextView market=text("",13,accent);content.addView(market);
+        Runnable priceLabel=()->{try{double v=price(meta,Api.obj("finish",finish.getSelectedItem().toString()));market.setText(Double.isFinite(v)?"Market estimate: "+currency(v):"Market estimate unavailable");}catch(Exception ignored){market.setText("Market estimate unavailable");}};
+        finish.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){priceLabel.run();}});priceLabel.run();
+        content.addView(text("Purchase price for this copy (NOK)",14,0xfff1f3f0));
+        EditText amount=input("Leave blank if unknown",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);amount.setText(entered);content.addView(amount);
+        double previous=state().optDouble(DeckLogic.paid(card),0);content.addView(text("Previously recorded total: "+String.format(Locale.UK,"%,.2f NOK",previous)+". This purchase is added to that total.",12,0xffc3cec4));
+        CheckBox verify=new CheckBox(this);verify.setText("I have checked the card, printing and finish");content.addView(verify);
+        Button change=button("Choose another printing",()->{});content.addView(change);
+        AlertDialog dialog=new PrivacyDialogBuilder().setTitle("Record purchase").setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Save purchase",null).create();
+        change.setOnClickListener(v->{String draft=amount.getText().toString();dialog.dismiss();choosePurchasePrinting(deckId,card,copy,selected,draft,scanLines);});
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(!verify.isChecked()){info("Confirm the printing before saving.");verify.setError("Confirm the card first");return;}
+            if(!purchaseActive(deckId,card,copy)){dialog.dismiss();info("Purchase not saved. Reopen the card after sync.");return;}
+            try{
+                String f=finish.getSelectedItem().toString();JSONObject version=null;
+                if(selected!=null||!f.equals(originalFinish))version=Api.obj("set",set,"number",number,"finish",f);
+                JSONObject patch=PurchaseLogic.patch(card,copy,state(),version,amount.getText().toString());
+                dialog.dismiss();savePatch(patch,version!=null);
+            }catch(Exception e){amount.setError(e.getMessage());}
+        }));
+        showProtectedDialog(dialog);
+    }
+    private void choosePurchasePrinting(String deckId,JSONObject card,int copy,JSONObject selected,String entered,List<String> scanLines){
+        if(!purchaseActive(deckId,card,copy))return;
+        run("Finding paper printings…",()->{
+            JSONObject original=api.scry("/cards/"+Api.enc(card.getString("set"))+"/"+Api.enc(card.getString("number")),null);
+            String next=original.optString("prints_search_uri");ArrayList<JSONObject> options=new ArrayList<>();
+            for(int page=0;!next.isEmpty()&&page<12;page++){
+                JSONObject data=api.scry(next,null);JSONArray found=data.getJSONArray("data");
+                for(int j=0;j<found.length();j++){JSONObject p=found.getJSONObject(j);JSONArray games=p.optJSONArray("games");if("en".equals(p.optString("lang"))&&games!=null&&games.toString().contains("\"paper\""))options.add(p);}
+                next=data.optBoolean("has_more")?data.optString("next_page"):"";if(!next.isEmpty())Thread.sleep(150);
+            }
+            if(!scanLines.isEmpty())options.sort((x,y)->Integer.compare(PurchaseLogic.printingScore(y.optString("set"),y.optString("collector_number"),scanLines),PurchaseLogic.printingScore(x.optString("set"),x.optString("collector_number"),scanLines)));
+            return options;
+        },options->{
+            if(!purchaseActive(deckId,card,copy))return;
+            LinearLayout body=column();body.setPadding(dp(12),0,dp(12),0);EditText search=input("Filter by set or collector number",InputType.TYPE_CLASS_TEXT);body.addView(search);
+            ListView results=new ListView(this);body.addView(results,new LinearLayout.LayoutParams(-1,dp(330)));
+            ArrayList<JSONObject> filtered=new ArrayList<>();ArrayList<String> labels=new ArrayList<>();ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,labels);results.setAdapter(adapter);
+            Runnable rebuild=()->{filtered.clear();labels.clear();String q=search.getText().toString().toLowerCase(Locale.ROOT).trim();for(JSONObject p:options){
+                String label=p.optString("set_name")+" · "+p.optString("set").toUpperCase(Locale.ROOT)+" #"+p.optString("collector_number")+" · "+p.optString("released_at");
+                if(!label.toLowerCase(Locale.ROOT).contains(q))continue;filtered.add(p);labels.add((PurchaseLogic.printingScore(p.optString("set"),p.optString("collector_number"),scanLines)>=90?"Possible photo match · ":"")+label);
+            }adapter.notifyDataSetChanged();};rebuild();
+            search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){rebuild.run();}public void afterTextChanged(Editable e){}});
+            AlertDialog choice=new PrivacyDialogBuilder().setTitle("Select exact printing").setView(body).setNegativeButton("Back",(d,w)->purchaseEditor(deckId,card,copy,selected,entered,scanLines)).create();
+            results.setOnItemClickListener((p,v,pos,id)->{JSONObject picked=filtered.get(pos);choice.dismiss();purchaseEditor(deckId,card,copy,picked,entered,scanLines);});showProtectedDialog(choice);
+        });
+    }
+
 }
