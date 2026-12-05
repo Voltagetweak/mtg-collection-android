@@ -42,7 +42,7 @@ final class SessionVault {
             .setUserAuthenticationRequired(true)
             .setUserAuthenticationParameters(0,KeyProperties.AUTH_BIOMETRIC_STRONG)
             .setInvalidatedByBiometricEnrollment(true).build());
-        g.generateKey();
+        g.generateKeyPair();
         return seal(token);
     }
     private byte[] seal(String token)throws Exception{
