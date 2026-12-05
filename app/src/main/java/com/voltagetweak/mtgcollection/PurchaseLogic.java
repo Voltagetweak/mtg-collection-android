@@ -54,8 +54,8 @@ final class PurchaseLogic {
         return new BigDecimal(s).toPlainString();
     }
     static JSONObject patch(JSONObject card,int copy,JSONObject saved,JSONObject version,String amount)throws Exception{
-        if(copy<0||copy>=card.optInt("qty")||saved.optBoolean(DeckLogic.key(card,copy)))throw new IllegalArgumentException("This copy is already owned or no longer available.");
-        JSONObject patch=new JSONObject();patch.put(DeckLogic.key(card,copy),true);
+        if(copy<0||copy>=card.optInt("qty")||!DeckLogic.missing(card,copy,saved))throw new IllegalArgumentException("This copy is already owned, ordered or no longer available.");
+        JSONObject patch=new JSONObject();patch.put(DeckLogic.key(card,copy),true);patch.put(DeckLogic.orderKey(card,copy),false);
         if(version!=null)patch.put(DeckLogic.version(card,copy),version);
         String parsed=amount(amount);
         if(!parsed.isEmpty()){
