@@ -395,7 +395,7 @@ public final class MainActivity extends Activity {
             row.setBackground(round(full?blend(panel,0xff32764d,.32f):panel,full?0xffa6dba4:blend(panel,accent,.34f)));
             int cols=Math.max(1,Math.min(4,(getResources().getConfiguration().screenWidthDp-20)/158));
             int artHeight=Math.min(220,Math.max(135,(int)(((getResources().getConfiguration().screenWidthDp-20-(cols-1)*8)/(float)cols-16)*1.39f)));
-            if(grid)row.setLayoutParams(new AbsListView.LayoutParams(-1,dp(12+artHeight+tileLineHeight(14,2)+tileLineHeight(11,1)+tileLineHeight(13,1)+tileLineHeight(11,1)+44+(offline?0:44))));
+            if(grid)row.setLayoutParams(new AbsListView.LayoutParams(-1,dp(6)*2+dp(artHeight)+dp(tileLineHeight(14,2))+dp(tileLineHeight(11,1))*2+dp(tileLineHeight(13,1))+dp(44)*(offline?1:2)));
             ImageView image=new ImageView(MainActivity.this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
             row.addView(image,new LinearLayout.LayoutParams(grid?-1:dp(72),dp(grid?artHeight:105)));
             image.setContentDescription(c.optString("name")+" artwork; open card details");image.setOnClickListener(w->details(c));image.setFocusable(false);loadArt(image,art(meta));
