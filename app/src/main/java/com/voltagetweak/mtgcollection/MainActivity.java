@@ -451,8 +451,92 @@ public final class MainActivity extends Activity {
     private void savePatch(JSONObject patch,boolean pricesChanged){if(!online||current==null)return;if(busy){error("Not saved",new IOException("Another operation is running. Please reopen the card and retry your changes."));return;}String id=current.optString("id");run("Saving changes…",()->api.patch(id,patch),row->{replaceDeck(row);
         if(!"All".equals(mode)){JSONArray ca=cards();for(int j=0;j<ca.length();j++){JSONObject c=ca.optJSONObject(j);if(c==null)continue;boolean ownershipChanged=false;for(int i=0;i<c.optInt("qty");i++)if(patch.opt(DeckLogic.key(c,i)) instanceof Boolean){ownershipChanged=true;break;}if(!ownershipChanged)continue;int owned=DeckLogic.owned(c,state());if(("Missing".equals(mode)&&owned>=c.optInt("qty"))||("Owned".equals(mode)&&owned==0)){mode="All";revealPurchased=c.optString("name");break;}}}
         showCollection();if(pricesChanged)refreshPrices();});}
-    private void versions(JSONObject card,int copy){if(!online||busy)return;JSONObject original=card;run("Loading paper printings…",()->{JSONObject first=api.scry("/cards/"+Api.enc(original.getString("set"))+"/"+Api.enc(original.getString("number")),null);String next=first.optString("prints_search_uri");ArrayList<JSONObject> opts=new ArrayList<>();for(int page=0;!next.isEmpty()&&page<12;page++){JSONObject j=api.scry(next,null);JSONArray a=j.getJSONArray("data");for(int i=0;i<a.length();i++){JSONObject p=a.getJSONObject(i);if("en".equals(p.optString("lang"))&&p.optJSONArray("games")!=null&&p.optJSONArray("games").toString().contains("\"paper\""))opts.add(p);}next=j.optBoolean("has_more")?j.optString("next_page"):"";if(!next.isEmpty())Thread.sleep(150);}return opts;},opts->{String[] names=new String[opts.size()+1];names[0]="Restore original Forge printing";for(int i=0;i<opts.size();i++){JSONObject p=opts.get(i);names[i+1]=p.optString("set_name")+" · #"+p.optString("collector_number")+" · "+p.optString("released_at");}new PrivacyDialogBuilder().setTitle(card.optString("name")+" · select printing").setItems(names,(d,i)->{try{if(i==0){savePatch(Api.obj(DeckLogic.version(card,copy),JSONObject.NULL),true);return;}confirmPrinting(card,copy,opts.get(i-1));}catch(Exception e){error("Printing failed",e);}}).setNegativeButton("Cancel",null).show();info("Synced · "+now());});}
-    private void confirmPrinting(JSONObject card,int copy,JSONObject p){LinearLayout box=column();box.setPadding(dp(16),dp(8),dp(16),dp(8));ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);box.addView(image,new LinearLayout.LayoutParams(-1,dp(200)));loadArt(image,art(p));box.addView(text(p.optString("set_name")+" #"+p.optString("collector_number"),15,0xfff1f3f0));box.addView(marketButton(p,p.optString("set"),p.optString("collector_number")));Spinner f=new Spinner(this);JSONArray fs=p.optJSONArray("finishes");ArrayList<String> finishes=new ArrayList<>();if(fs!=null)for(int i=0;i<fs.length();i++)finishes.add(fs.optString(i));if(finishes.isEmpty())return;f.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,finishes));box.addView(f);new PrivacyDialogBuilder().setTitle("Confirm artwork and finish").setView(box).setNegativeButton("Cancel",null).setPositiveButton("Use printing",(d,w)->{try{savePatch(Api.obj(DeckLogic.version(card,copy),Api.obj("set",p.getString("set"),"number",p.getString("collector_number"),"finish",f.getSelectedItem().toString())),true);}catch(Exception e){error("Printing failed",e);}}).show();}
+    private String printingArt(JSONObject p,String size){
+        if(p==null)return null;JSONObject images=p.optJSONObject("image_uris");
+        if(images==null&&p.optJSONArray("card_faces")!=null){JSONObject face=p.optJSONArray("card_faces").optJSONObject(0);if(face!=null)images=face.optJSONObject("image_uris");}
+        return images==null?null:images.optString(size,images.optString("small",null));
+    }
+    private boolean samePrinting(JSONObject p,JSONObject v){
+        return p!=null&&v!=null&&p.optString("set").equalsIgnoreCase(v.optString("set"))&&p.optString("collector_number").equalsIgnoreCase(v.optString("number"));
+    }
+    private String finishLabel(String finish){switch(finish){case "nonfoil":return "Nonfoil";case "foil":return "Foil";case "etched":return "Etched foil";default:return "Unspecified";}}
+    private ArrayList<String> paperFinishes(JSONObject p){
+        ArrayList<String> result=new ArrayList<>();JSONArray fs=p.optJSONArray("finishes");if(fs!=null)for(int i=0;i<fs.length();i++){String f=fs.optString(i);if(Arrays.asList("nonfoil","foil","etched").contains(f)&&!result.contains(f))result.add(f);}return result;
+    }
+    private ArrayList<JSONObject> fetchPrintings(JSONObject card,List<String> scanLines)throws Exception{
+        String next;
+        try{JSONObject original=api.scry("/cards/"+Api.enc(card.getString("set"))+"/"+Api.enc(card.getString("number")),null);next=original.optString("prints_search_uri");}
+        catch(Exception e){if(e instanceof Api.AuthRequired)throw e;next="/cards/search?unique=prints&q="+Api.enc("!\""+card.getString("name").replace("\"","")+"\" game:paper");}
+        ArrayList<JSONObject> options=new ArrayList<>();Set<String> seen=new HashSet<>();
+        for(int page=0;!next.isEmpty()&&page<12;page++){
+            JSONObject data=api.scry(next,null);JSONArray found=data.getJSONArray("data");
+            for(int j=0;j<found.length();j++){JSONObject p=found.getJSONObject(j);JSONArray games=p.optJSONArray("games");String id=p.optString("set")+"/"+p.optString("collector_number");if("en".equals(p.optString("lang"))&&games!=null&&games.toString().contains("\"paper\"")&&!paperFinishes(p).isEmpty()&&seen.add(id))options.add(p);}
+            next=data.optBoolean("has_more")?data.optString("next_page"):"";if(!next.isEmpty())Thread.sleep(150);
+        }
+        options.sort((x,y)->{int score=Integer.compare(PurchaseLogic.printingScore(y.optString("set"),y.optString("collector_number"),scanLines),PurchaseLogic.printingScore(x.optString("set"),x.optString("collector_number"),scanLines));return score!=0?score:y.optString("released_at").compareTo(x.optString("released_at"));});
+        return options;
+    }
+    private String printingPrices(JSONObject p){
+        ArrayList<String> values=new ArrayList<>();for(String f:paperFinishes(p)){try{double v=price(p,Api.obj("finish",f));if(Double.isFinite(v))values.add(finishLabel(f)+": "+currency(v));}catch(Exception ignored){}}
+        return values.isEmpty()?"Market estimate unavailable":String.join(" · ",values);
+    }
+    private void showPrintingGallery(JSONObject card,int copy,List<JSONObject> options,List<String> scanLines,boolean allowRestore,Runnable restore,Runnable back,java.util.function.Consumer<JSONObject> pick){
+        if(!online||current==null||isFinishing()||isDestroyed())return;
+        JSONObject selected=actual(card,copy);
+        Dialog sheet=new Dialog(this);sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout body=column();body.setBackground(sheetBackground());body.setPadding(dp(14),dp(10),dp(14),dp(12));
+        LinearLayout header=horizontal();header.setGravity(Gravity.CENTER_VERTICAL);LinearLayout headings=column();header.addView(headings,new LinearLayout.LayoutParams(0,-2,1));headings.addView(boldText("Choose printing",21,0xfff4f7f1));headings.addView(text(card.optString("name")+(card.optInt("qty")>1?" · Copy "+(copy+1):""),14,accent));Button close=compactButton("Back",()->{sheet.dismiss();back.run();});header.addView(close,new LinearLayout.LayoutParams(dp(64),dp(44)));body.addView(header);
+        EditText search=input("Search set, code or collector number",InputType.TYPE_CLASS_TEXT);search.setTextSize(14);body.addView(search,new LinearLayout.LayoutParams(-1,dp(48)));
+        TextView count=text("",12,0xffb7c8b9);body.addView(count);
+        if(allowRestore){Button original=compactButton("Restore Forge · "+card.optString("set").toUpperCase(Locale.ROOT)+" #"+card.optString("number"),()->{sheet.dismiss();restore.run();});body.addView(original,new LinearLayout.LayoutParams(-1,dp(44)));}
+        ArrayList<JSONObject> filtered=new ArrayList<>();
+        ListView list=new ListView(this);list.setDivider(new android.graphics.drawable.ColorDrawable(bg));list.setDividerHeight(dp(7));list.setPadding(0,dp(5),0,0);list.setClipToPadding(false);
+        BaseAdapter rows=new BaseAdapter(){
+            public int getCount(){return filtered.size();}public Object getItem(int i){return filtered.get(i);}public long getItemId(int i){return i;}
+            public View getView(int pos,View convert,ViewGroup parent){
+                JSONObject p=filtered.get(pos);boolean active=samePrinting(p,selected),original=samePrinting(p,card);
+                LinearLayout row=horizontal();row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(8),dp(8),dp(8),dp(8));row.setBackground(round(active?blend(panel,0xff32764d,.30f):panel,active?accent:blend(panel,accent,.24f)));
+                ImageView picture=new ImageView(MainActivity.this);picture.setScaleType(ImageView.ScaleType.FIT_CENTER);picture.setContentDescription(p.optString("set_name")+" card artwork");row.addView(picture,new LinearLayout.LayoutParams(dp(92),dp(129)));loadArt(picture,printingArt(p,"small"));
+                LinearLayout labels=column();labels.setPadding(dp(12),0,0,0);row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+                labels.addView(boldText(p.optString("set_name"),16,0xfff4f7f1));
+                labels.addView(text(p.optString("set").toUpperCase(Locale.ROOT)+" #"+p.optString("collector_number")+" · "+p.optString("released_at"),12,0xffc3cec4));
+                ArrayList<String> names=new ArrayList<>();for(String f:paperFinishes(p))names.add(finishLabel(f));labels.addView(text(String.join(" / ",names),12,0xffc3cec4));
+                labels.addView(text(printingPrices(p),12,accent));
+                String badge=(active?"Current printing":"")+(original?(active?" · Original Forge":"Original Forge"):"");
+                if(PurchaseLogic.printingScore(p.optString("set"),p.optString("collector_number"),scanLines)>=90)badge+=(badge.isEmpty()?"":" · ")+"Possible scan match";
+                if(!badge.isEmpty())labels.addView(boldText(badge,12,accent));
+                return row;
+            }
+        };
+        FrameLayout area=new FrameLayout(this);body.addView(area,new LinearLayout.LayoutParams(-1,0,1));area.addView(list,new FrameLayout.LayoutParams(-1,-1));TextView empty=text("No matching printings",15,0xffc3cec4);empty.setGravity(Gravity.CENTER);area.addView(empty,new FrameLayout.LayoutParams(-1,-1));list.setAdapter(rows);list.setEmptyView(empty);
+        Runnable rebuild=()->{filtered.clear();String q=search.getText().toString().trim().toLowerCase(Locale.ROOT);for(JSONObject p:options){String hay=(p.optString("set_name")+" "+p.optString("set")+" #"+p.optString("collector_number")+" "+p.optString("released_at")).toLowerCase(Locale.ROOT);boolean match=true;for(String word:q.split("\\s+"))if(!hay.contains(word)){match=false;break;}if(match)filtered.add(p);}rows.notifyDataSetChanged();count.setText(filtered.size()+" of "+options.size()+" English paper printings");list.setSelection(0);};rebuild.run();
+        search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){rebuild.run();}public void afterTextChanged(Editable e){}});
+        list.setOnItemClickListener((p,v,pos,id)->{JSONObject selectedPrint=filtered.get(pos);sheet.dismiss();pick.accept(selectedPrint);});
+        sheet.setContentView(body);sheet.setCancelable(true);sheet.setCanceledOnTouchOutside(false);sheet.setOnCancelListener(d->back.run());sheet.setOnDismissListener(d->openDialogs.remove(sheet));
+        Window w=sheet.getWindow();if(w!=null){w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setDimAmount(.55f);w.setGravity(Gravity.BOTTOM);w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);protect(w);}
+        body.setFocusableInTouchMode(true);body.requestFocus();sheet.show();openDialogs.add(sheet);updateScreenshotProtection();if(w!=null){int h=getWindow().getDecorView().getHeight();if(h<=0)h=getResources().getDisplayMetrics().heightPixels;w.setLayout(-1,Math.round(h*.93f));w.setGravity(Gravity.BOTTOM);}
+    }
+    private void versions(JSONObject card,int copy){
+        if(!online||busy||current==null)return;String deckId=current.optString("id");
+        run("Loading paper printings…",()->fetchPrintings(card,Collections.emptyList()),opts->{if(current==null||!deckId.equals(current.optString("id")))return;openVersionGallery(deckId,card,copy,opts);info("Synced · "+now());});
+    }
+    private void openVersionGallery(String deckId,JSONObject card,int copy,List<JSONObject> opts){
+        if(!online||current==null||!deckId.equals(current.optString("id")))return;
+        showPrintingGallery(card,copy,opts,Collections.emptyList(),true,()->{
+            new PrivacyDialogBuilder().setTitle("Restore original printing?").setMessage(card.optString("set").toUpperCase(Locale.ROOT)+" #"+card.optString("number")+" · This only changes the printing, not ownership or purchase price.").setNegativeButton("Back",(d,w)->openVersionGallery(deckId,card,copy,opts)).setPositiveButton("Restore",(d,w)->{try{if(current!=null&&deckId.equals(current.optString("id")))savePatch(Api.obj(DeckLogic.version(card,copy),JSONObject.NULL),true);}catch(Exception e){error("Printing failed",e);}}).show();
+        },()->returnToCard(deckId,card),p->confirmPrinting(deckId,card,copy,p,()->openVersionGallery(deckId,card,copy,opts)));
+    }
+    private void confirmPrinting(String deckId,JSONObject card,int copy,JSONObject p,Runnable back){
+        if(!online||current==null||!deckId.equals(current.optString("id")))return;
+        LinearLayout box=column();box.setPadding(dp(16),dp(8),dp(16),dp(8));box.setBackgroundColor(bg);ScrollView scroll=new ScrollView(this);scroll.addView(box);
+        ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);box.addView(image,new LinearLayout.LayoutParams(-1,dp(260)));loadArt(image,printingArt(p,"normal"));
+        box.addView(boldText(p.optString("set_name"),18,0xfff4f7f1));box.addView(text(p.optString("set").toUpperCase(Locale.ROOT)+" #"+p.optString("collector_number")+" · "+p.optString("released_at"),13,accent));
+        box.addView(marketButton(p,p.optString("set"),p.optString("collector_number")));
+        ArrayList<String> finishes=paperFinishes(p),labels=new ArrayList<>();for(String f:finishes)labels.add(finishLabel(f));if(finishes.isEmpty()){back.run();return;}
+        box.addView(text("Choose finish",14,accent));Spinner f=new Spinner(this);f.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,labels));JSONObject v=actual(card,copy);if(samePrinting(p,v)&&finishes.contains(v.optString("finish")))f.setSelection(finishes.indexOf(v.optString("finish")));box.addView(f);
+        TextView market=text("",14,accent);box.addView(market);Runnable showPrice=()->{int i=f.getSelectedItemPosition();if(i<0||i>=finishes.size())return;try{double value=price(p,Api.obj("finish",finishes.get(i)));market.setText(Double.isFinite(value)?"Market estimate: "+currency(value):"Market estimate unavailable");}catch(Exception ignored){market.setText("Market estimate unavailable");}};f.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View view,int pos,long id){showPrice.run();}});showPrice.run();
+        AlertDialog dialog=new PrivacyDialogBuilder().setTitle("Confirm printing").setView(scroll).setNegativeButton("Back",(d,w)->back.run()).setPositiveButton("Use printing",(d,w)->{try{if(!online||busy||current==null||!deckId.equals(current.optString("id"))){info("Printing not saved. Reopen the card.");return;}savePatch(Api.obj(DeckLogic.version(card,copy),Api.obj("set",p.getString("set"),"number",p.getString("collector_number"),"finish",finishes.get(f.getSelectedItemPosition()))),true);}catch(Exception e){error("Printing failed",e);}}).create();dialog.setOnCancelListener(d->back.run());showProtectedDialog(dialog);
+    }
     // Themed, scrollable tools sheet; existing action methods remain the source of truth.
     private GradientDrawable sheetBackground(){GradientDrawable d=new GradientDrawable();d.setColor(bg);float r=dp(24);d.setCornerRadii(new float[]{r,r,r,r,0,0,0,0});return d;}
     private void toolSection(LinearLayout parent,String name){
@@ -598,7 +682,7 @@ public final class MainActivity extends Activity {
         JSONObject target=actual(card,copy);JSONObject meta=selected!=null?selected:printing(card,copy);
         String set=selected!=null?selected.optString("set"):target.optString("set"),number=selected!=null?selected.optString("collector_number"):target.optString("number");
         LinearLayout content=column();content.setPadding(dp(16),dp(8),dp(16),dp(12));ScrollView scroll=new ScrollView(this);scroll.addView(content);
-        ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);content.addView(image,new LinearLayout.LayoutParams(-1,dp(200)));loadArt(image,art(meta));
+        ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);content.addView(image,new LinearLayout.LayoutParams(-1,dp(200)));loadArt(image,printingArt(meta,"normal"));
         content.addView(boldText(card.optString("name"),18,0xfff1f3f0));content.addView(text("Copy "+(copy+1)+" · "+set.toUpperCase(Locale.ROOT)+" #"+number+(meta!=null?" · "+meta.optString("set_name"):""),13,accent));
         if(!scanLines.isEmpty())content.addView(text(PurchaseLogic.printingScore(set,number,scanLines)>=90?"Possible set / number match from photo. Verify the artwork and finish.":"Printing not confirmed by photo. Verify set, number and finish.",12,0xffc3cec4));
         ArrayList<String> finishes=new ArrayList<>();JSONArray fs=meta==null?null:meta.optJSONArray("finishes");if(fs!=null)for(int i=0;i<fs.length();i++){String v=fs.optString(i);if(Arrays.asList("nonfoil","foil","etched").contains(v)&&!finishes.contains(v))finishes.add(v);}
@@ -641,30 +725,9 @@ public final class MainActivity extends Activity {
     }
     private void choosePurchasePrinting(String deckId,JSONObject card,int copy,JSONObject selected,String entered,List<String> scanLines){
         if(!purchaseActive(deckId,card,copy))return;
-        run("Finding paper printings…",()->{
-            JSONObject original=api.scry("/cards/"+Api.enc(card.getString("set"))+"/"+Api.enc(card.getString("number")),null);
-            String next=original.optString("prints_search_uri");ArrayList<JSONObject> options=new ArrayList<>();
-            for(int page=0;!next.isEmpty()&&page<12;page++){
-                JSONObject data=api.scry(next,null);JSONArray found=data.getJSONArray("data");
-                for(int j=0;j<found.length();j++){JSONObject p=found.getJSONObject(j);JSONArray games=p.optJSONArray("games");if("en".equals(p.optString("lang"))&&games!=null&&games.toString().contains("\"paper\""))options.add(p);}
-                next=data.optBoolean("has_more")?data.optString("next_page"):"";if(!next.isEmpty())Thread.sleep(150);
-            }
-            if(!scanLines.isEmpty())options.sort((x,y)->Integer.compare(PurchaseLogic.printingScore(y.optString("set"),y.optString("collector_number"),scanLines),PurchaseLogic.printingScore(x.optString("set"),x.optString("collector_number"),scanLines)));
-            return options;
-        },options->{
+        run("Finding paper printings…",()->fetchPrintings(card,scanLines),options->{
             if(!purchaseActive(deckId,card,copy))return;
-            LinearLayout body=column();body.setPadding(dp(12),0,dp(12),0);EditText search=input("Filter by set or collector number",InputType.TYPE_CLASS_TEXT);body.addView(search);
-            ListView results=new ListView(this);body.addView(results,new LinearLayout.LayoutParams(-1,dp(330)));
-            ArrayList<JSONObject> filtered=new ArrayList<>();ArrayList<String> labels=new ArrayList<>();ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_list_item_1,labels);results.setAdapter(adapter);
-            Runnable rebuild=()->{filtered.clear();labels.clear();String q=search.getText().toString().toLowerCase(Locale.ROOT).trim();for(JSONObject p:options){
-                String label=p.optString("set_name")+" · "+p.optString("set").toUpperCase(Locale.ROOT)+" #"+p.optString("collector_number")+" · "+p.optString("released_at");
-                if(!label.toLowerCase(Locale.ROOT).contains(q))continue;filtered.add(p);labels.add((PurchaseLogic.printingScore(p.optString("set"),p.optString("collector_number"),scanLines)>=90?"Possible photo match · ":"")+label);
-            }adapter.notifyDataSetChanged();};rebuild.run();
-            search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int a,int b,int c){rebuild.run();}public void afterTextChanged(Editable e){}});
-            AlertDialog choice=new PrivacyDialogBuilder().setTitle("Select exact printing").setView(body).setNegativeButton("Back",(d,w)->purchaseEditor(deckId,card,copy,selected,entered,scanLines)).create();
-            choice.setOnCancelListener(d->purchaseEditor(deckId,card,copy,selected,entered,scanLines));
-            results.setOnItemClickListener((p,v,pos,id)->{JSONObject picked=filtered.get(pos);choice.dismiss();purchaseEditor(deckId,card,copy,picked,entered,scanLines);});showProtectedDialog(choice);
+            showPrintingGallery(card,copy,options,scanLines,false,()->{},()->purchaseEditor(deckId,card,copy,selected,entered,scanLines),picked->purchaseEditor(deckId,card,copy,picked,entered,scanLines));
         });
     }
-
 }
