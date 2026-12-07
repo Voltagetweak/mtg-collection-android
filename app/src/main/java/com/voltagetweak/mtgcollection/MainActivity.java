@@ -561,7 +561,7 @@ public final class MainActivity extends Activity {
             int a=number(have),b=number(pending);boolean ok=a>=0&&b>=0;
             minusOwned.setEnabled(editable&&a>0);plusOwned.setEnabled(editable&&a<DeckLogic.MAX_COPIES);minusOrdered.setEnabled(editable&&b>0);plusOrdered.setEnabled(editable&&b<DeckLogic.MAX_COPIES);
             receive.setVisibility(editable&&b>0?View.VISIBLE:View.GONE);receive.setEnabled(editable&&ok&&a<DeckLogic.MAX_COPIES&&b>0);
-            if(ok){try{draft=cloneState(base);JSONObject patch=DeckLogic.quantityPatch(card,base,a,b);for(String k:patch.keySet())draft.put(k,patch.get(k));}catch(Exception e){throw new IllegalStateException(e);}
+            if(ok){try{draft=cloneState(base);JSONObject patch=DeckLogic.quantityPatch(card,base,a,b);for(Iterator<String> keys=patch.keys();keys.hasNext();){String k=keys.next();draft.put(k,patch.get(k));}}catch(Exception e){throw new IllegalStateException(e);}
                 int required=card.optInt("qty"),covered=Math.min(required,a),transit=Math.min(required-covered,b);
                 hint.setText(covered+" / "+required+" in deck · "+transit+" ordered · "+(required-covered-transit)+" needed"+(a>required||b>required-covered?"\nExtra copies tracked separately.":""));
             }else hint.setText("Enter whole numbers from 0 to 999.");
