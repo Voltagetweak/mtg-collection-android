@@ -643,10 +643,11 @@ public final class MainActivity extends Activity {
             if(i+1<qty)sheet.content.addView(new View(this),new LinearLayout.LayoutParams(-1,dp(6)));
         }
         toolSection(sheet.content,"RECORDED PURCHASE PRICE");LinearLayout cost=toolGroup(sheet.content);cost.setPadding(dp(10),dp(4),dp(10),dp(6));cost.addView(priceContent);JSONArray history=MoneyLogic.history(card,before);cost.addView(text(history!=null&&history.length()>1?"Total from "+history.length()+" purchase entries. Editing replaces the recorded total and its currency history.":"Total paid for this card. The NOK value is fixed when saved.",12,0xffb7c8b9));
+        if(history!=null&&history.length()>1){LinearLayout entries=column();entries.setVisibility(View.GONE);for(int n=0;n<history.length();n++){JSONObject e=history.optJSONObject(n);entries.addView(text(e.optString("amount")+" "+e.optString("currency")+" × "+e.optString("rate")+" = "+String.format(Locale.UK,"%,.2f NOK",e.optDouble("nok")),12,0xffb7c8b9));}Button showHistory=compactButton("View purchase breakdown",()->entries.setVisibility(entries.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));cost.addView(showHistory);cost.addView(entries);}
         sheet.guard(dirty);sheet.save.setOnClickListener(w->{
             if(!online){sheet.dialog.dismiss();return;}if(current==null||!deckId.equals(current.optString("id"))||busy){info("Wait for sync and try again; changes have not been saved.");return;}
             try{JSONObject patch=q.patch();if(paid.dirty()){MoneyLogic.replace(patch,card,paid.entry());paid.remember();}
-                sheet.dialog.dismiss();if(patch.length()>0)savePatch(patch,false);
+                Runnable commit=()->{sheet.dialog.dismiss();if(patch.length()>0)savePatch(patch,false);};if(paid.dirty()&&history!=null&&history.length()>1)new PrivacyDialogBuilder().setTitle("Replace purchase total?").setMessage("This replaces the existing purchase breakdown.").setNegativeButton("Cancel",null).setPositiveButton("Replace",(d,b)->commit.run()).show();else commit.run();
             }catch(Exception e){if(!q.valid())q.have.setError("Enter 0 to 999 copies.");else paid.amount.setError("Enter a valid amount and exchange rate.");}
         });sheet.show(740,.90f);
     }
