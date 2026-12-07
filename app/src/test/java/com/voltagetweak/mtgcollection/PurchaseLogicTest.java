@@ -48,6 +48,31 @@ public class PurchaseLogicTest {
         assertEquals(0,DeckLogic.ordered(card,state));
         assertEquals(2,DeckLogic.owned(card,state));
     }
+    @Test public void quantityChangesKeepExtrasOutsideDeck()throws Exception{
+        JSONObject card=new JSONObject().put("name","Forest").put("qty",1);
+        JSONObject state=new JSONObject().put("Forest#0",true);
+        JSONObject patch=DeckLogic.quantityPatch(card,state,2,3);
+        for(String k:patch.keySet())state.put(k,patch.get(k));
+        assertEquals(1,DeckLogic.owned(card,state));
+        assertEquals(0,DeckLogic.ordered(card,state));
+        assertEquals(2,DeckLogic.totalOwned(card,state));
+        assertEquals(3,DeckLogic.totalOrdered(card,state));
+        patch=DeckLogic.quantityPatch(card,state,0,3);
+        for(String k:patch.keySet())state.put(k,patch.get(k));
+        assertEquals(0,DeckLogic.owned(card,state));
+        assertEquals(1,DeckLogic.ordered(card,state));
+        assertEquals(3,DeckLogic.totalOrdered(card,state));
+    }
+    @Test public void quantityChangesPreserveExistingPrintingsAndStatuses()throws Exception{
+        JSONObject card=new JSONObject().put("name","Forest").put("qty",3);
+        JSONObject state=new JSONObject().put("Forest#1",true).put("ordered:Forest#2",true);
+        JSONObject patch=DeckLogic.quantityPatch(card,state,2,2);
+        assertTrue(patch.getBoolean("Forest#0"));
+        assertFalse(patch.has("Forest#1"));
+        assertFalse(patch.has("ordered:Forest#2"));
+        assertEquals(1,patch.getInt("extraOrdered:Forest"));
+        assertFalse(patch.has("version:Forest#0"));
+    }
     @Test public void rejectsDuplicateAndInvalidAmount()throws Exception{
         JSONObject card=new JSONObject().put("name","Forest").put("qty",1);
         JSONObject state=new JSONObject().put("Forest#0",true);
