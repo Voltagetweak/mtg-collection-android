@@ -585,8 +585,43 @@ public final class MainActivity extends Activity {
         }
         boolean dirty(){try{return patch().length()>0;}catch(Exception e){return true;}}
     }
-    private boolean priceEdited(JSONObject card,JSONObject before,EditText paid){
-        String old=before.isNull(DeckLogic.paid(card))?"":before.optString(DeckLogic.paid(card)),entered=paid.getText().toString().trim();if(entered.equals(old))return false;if(entered.isEmpty()||old.isEmpty())return true;try{return new java.math.BigDecimal(entered.replace(',','.')).compareTo(new java.math.BigDecimal(old))!=0;}catch(NumberFormatException e){return true;}
+    private static final ExecutorService purchaseFxWorker=Executors.newSingleThreadExecutor();
+    private String preferredCurrency(){String c=getPreferences(MODE_PRIVATE).getString("purchase_currency","NOK");return MoneyLogic.CURRENCIES.contains(c)?c:"NOK";}
+    private static final class MoneyDraft {
+        final String amount,currency,rate;
+        MoneyDraft(String a,String c,String r){amount=a;currency=c;rate=r;}
+    }
+    private MoneyDraft newMoneyDraft(){String c=preferredCurrency();return new MoneyDraft("",c,"NOK".equals(c)?"1":"");}
+    private MoneyDraft recordedDraft(JSONObject card,JSONObject before){
+        JSONArray h=MoneyLogic.history(card,before);if(h!=null&&h.length()==1){JSONObject e=h.optJSONObject(0);return new MoneyDraft(e.optString("amount"),e.optString("currency"),e.optString("rate"));}
+        if(!before.isNull(DeckLogic.paid(card))){double value=before.optDouble(DeckLogic.paid(card));if(Double.isFinite(value))return new MoneyDraft(java.math.BigDecimal.valueOf(value).setScale(2,java.math.RoundingMode.HALF_UP).toPlainString(),"NOK","1");}
+        return newMoneyDraft();
+    }
+    private final class CurrencyFields {
+        final EditText amount,rate;final Spinner selector;final LinearLayout rateRow;final TextView preview;final MoneyDraft original;
+        String currency;int requestId=0;boolean editable,loading=false;
+        CurrencyFields(LinearLayout parent,MoneyDraft initial,boolean canEdit){
+            original=initial;editable=canEdit;currency=initial.currency;
+            LinearLayout row=horizontal();row.setGravity(Gravity.CENTER_VERTICAL);
+            amount=input("Amount paid",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);amount.setText(initial.amount);amount.setContentDescription("Purchase amount");
+            row.addView(amount,new LinearLayout.LayoutParams(0,dp(48),1));selector=new Spinner(MainActivity.this);selector.setAdapter(new ArrayAdapter<>(MainActivity.this,android.R.layout.simple_spinner_dropdown_item,MoneyLogic.CURRENCIES));selector.setSelection(MoneyLogic.CURRENCIES.indexOf(currency));selector.setContentDescription("Purchase currency");row.addView(selector,new LinearLayout.LayoutParams(dp(88),dp(48)));parent.addView(row);
+            rateRow=column();rateRow.addView(text("Exchange rate · NOK per "+currency,12,accent));rate=input("Enter exchange rate",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);rate.setContentDescription("NOK per unit of purchase currency");rate.setText(initial.rate);rateRow.addView(rate);parent.addView(rateRow);
+            preview=text("",13,accent);parent.addView(preview);amount.setEnabled(canEdit);rate.setEnabled(canEdit);selector.setEnabled(canEdit);
+            TextWatcher watcher=new TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){render();}public void afterTextChanged(Editable e){}};
+            amount.addTextChangedListener(watcher);rate.addTextChangedListener(watcher);
+            selector.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View view,int pos,long id){String next=MoneyLogic.CURRENCIES.get(pos);if(next.equals(currency))return;currency=next;requestId++;loading=false;((TextView)rateRow.getChildAt(0)).setText("Exchange rate · NOK per "+currency);rate.setText("NOK".equals(currency)?"1":"");render();fetchRate();}});
+            render();fetchRate();
+        }
+        void fetchRate(){if(!editable||"NOK".equals(currency)||!rate.getText().toString().trim().isEmpty())return;
+            final int request=++requestId,token=generation;final String code=currency;loading=true;render();
+            purchaseFxWorker.execute(()->{String result="";try{double n=api.purchaseFx(code);if(Double.isFinite(n)&&n>0)result=java.math.BigDecimal.valueOf(n).setScale(6,java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();}catch(Exception ignored){}final String value=result;runOnUiThread(()->{if(isDestroyed()||token!=generation||request!=requestId||!code.equals(currency))return;loading=false;if(rate.getText().toString().trim().isEmpty()&&!value.isEmpty())rate.setText(value);render();});});
+        }
+        MoneyDraft draft(){return new MoneyDraft(amount.getText().toString().trim(),currency,"NOK".equals(currency)?"1":rate.getText().toString().trim());}
+        JSONObject entry()throws JSONException{MoneyDraft d=draft();return d.amount.isEmpty()?null:MoneyLogic.entry(d.amount,d.currency,d.rate);}
+        void render(){rateRow.setVisibility("NOK".equals(currency)?View.GONE:View.VISIBLE);try{JSONObject e=entry();if(e==null)preview.setText(loading?"Loading reference exchange rate…":"Leave blank if unknown.");else preview.setText(String.format(Locale.UK,"Recorded value: %,.2f NOK",e.getDouble("nok")));}catch(Exception e){preview.setText(loading?"Loading reference exchange rate…":"Enter a valid amount and exchange rate.");}}
+        boolean dirty(){MoneyDraft d=draft();if(d.amount.isEmpty()&&original.amount.isEmpty())return false;if(d.amount.isEmpty()||original.amount.isEmpty()||!d.currency.equals(original.currency))return true;
+            try{return MoneyLogic.decimal(d.amount,2).compareTo(MoneyLogic.decimal(original.amount,2))!=0||MoneyLogic.decimal(d.rate,6).compareTo(MoneyLogic.decimal(original.rate,6))!=0;}catch(Exception e){return true;}}
+        void remember(){getPreferences(MODE_PRIVATE).edit().putString("purchase_currency",currency).apply();}
     }
     private void details(JSONObject card){
         if(current==null||busy){info("An operation is in progress. Try again.");return;}
@@ -597,8 +632,8 @@ public final class MainActivity extends Activity {
         LinearLayout labels=column();labels.setPadding(dp(12),0,0,0);preview.addView(labels,new LinearLayout.LayoutParams(0,-2,1));labels.addView(boldText(v.optString("set").toUpperCase(Locale.ROOT)+" #"+v.optString("number"),15,0xfff4f7f1));labels.addView(text(finishLabel(v.optString("finish","unspecified")),12,0xffb7c8b9));
         double estimate=price(meta,v);labels.addView(boldText(Double.isFinite(estimate)?"Est. "+currency(estimate):"Price unavailable",15,accent));sheet.content.addView(preview);
         QuantityControls q=new QuantityControls(sheet.content,card,before,DeckLogic.totalOwned(card,before),DeckLogic.totalOrdered(card,before),online);
-        EditText paid=input("Total paid (NOK)",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);if(!before.isNull(DeckLogic.paid(card)))paid.setText(before.optString(DeckLogic.paid(card)));paid.setEnabled(online);
-        java.util.function.BooleanSupplier dirty=()->q.dirty()||priceEdited(card,before,paid);
+        LinearLayout priceContent=column();CurrencyFields paid=new CurrencyFields(priceContent,recordedDraft(card,before),online);
+        java.util.function.BooleanSupplier dirty=()->q.dirty()||paid.dirty();
         if(online&&DeckLogic.owned(card,before)+DeckLogic.ordered(card,before)<qty)sheet.content.addView(button("Record purchase",()->sheet.leave(dirty,()->startPurchase(card,Collections.emptyList()))));
         toolSection(sheet.content,"PRINTING"+(qty>1?"S":""));
         for(int i=0;i<qty;i++){final int copy=i;JSONObject p=actual(card,i);LinearLayout group=toolGroup(sheet.content);group.setPadding(dp(10),dp(5),dp(10),dp(7));
@@ -607,12 +642,12 @@ public final class MainActivity extends Activity {
             if(online){LinearLayout actions=horizontal();half(actions,marketButton(printing(card,i),p.optString("set"),p.optString("number")));half(actions,compactButton("Change printing",()->sheet.leave(dirty,()->versions(card,copy))));group.addView(actions);}
             if(i+1<qty)sheet.content.addView(new View(this),new LinearLayout.LayoutParams(-1,dp(6)));
         }
-        toolSection(sheet.content,"RECORDED PURCHASE PRICE");LinearLayout cost=toolGroup(sheet.content);cost.setPadding(dp(10),dp(4),dp(10),dp(6));cost.addView(paid);cost.addView(text("Total paid for this card (NOK)",12,0xffb7c8b9));
+        toolSection(sheet.content,"RECORDED PURCHASE PRICE");LinearLayout cost=toolGroup(sheet.content);cost.setPadding(dp(10),dp(4),dp(10),dp(6));cost.addView(priceContent);JSONArray history=MoneyLogic.history(card,before);cost.addView(text(history!=null&&history.length()>1?"Total from "+history.length()+" purchase entries. Editing replaces the recorded total and its currency history.":"Total paid for this card. The NOK value is fixed when saved.",12,0xffb7c8b9));
         sheet.guard(dirty);sheet.save.setOnClickListener(w->{
             if(!online){sheet.dialog.dismiss();return;}if(current==null||!deckId.equals(current.optString("id"))||busy){info("Wait for sync and try again; changes have not been saved.");return;}
-            try{JSONObject patch=q.patch();String amount=paid.getText().toString().trim().replace(',','.');if(priceEdited(card,before,paid)){if(amount.isEmpty())patch.put(DeckLogic.paid(card),JSONObject.NULL);else{double n=Double.parseDouble(amount);if(!Double.isFinite(n)||n<0)throw new IllegalArgumentException("Invalid price");patch.put(DeckLogic.paid(card),n);}}
+            try{JSONObject patch=q.patch();if(paid.dirty()){MoneyLogic.replace(patch,card,paid.entry());paid.remember();}
                 sheet.dialog.dismiss();if(patch.length()>0)savePatch(patch,false);
-            }catch(Exception e){if(!q.valid())q.have.setError("Enter 0 to 999 copies.");else paid.setError("Enter a valid non-negative price.");}
+            }catch(Exception e){if(!q.valid())q.have.setError("Enter 0 to 999 copies.");else paid.amount.setError("Enter a valid amount and exchange rate.");}
         });sheet.show(740,.90f);
     }
     private void savePatch(JSONObject patch,boolean pricesChanged){if(!online||current==null)return;if(busy){error("Not saved",new IOException("Another operation is running. Please reopen the card and retry your changes."));return;}String id=current.optString("id");run("Saving changes…",()->api.patch(id,patch),row->{replaceDeck(row);
@@ -839,12 +874,12 @@ public final class MainActivity extends Activity {
         ArrayList<Integer> missing=new ArrayList<>();for(int i=0;i<card.optInt("qty");i++)if(DeckLogic.missing(card,i,state()))missing.add(i);
         if(missing.isEmpty()){details(card);return;}
         String deckId=current.optString("id");
-        if(missing.size()==1){purchaseEditor(deckId,card,missing.get(0),null,"",scanLines,false);return;}
+        if(missing.size()==1){purchaseEditor(deckId,card,missing.get(0),null,newMoneyDraft(),scanLines,false);return;}
         String[] labels=new String[missing.size()];for(int i=0;i<missing.size();i++){int copy=missing.get(i);JSONObject p=actual(card,copy);labels[i]="Copy "+(copy+1)+" · "+p.optString("set").toUpperCase(Locale.ROOT)+" #"+p.optString("number");}
-        AlertDialog copyDialog=new PrivacyDialogBuilder().setTitle("Which missing copy?").setItems(labels,(d,i)->purchaseEditor(deckId,card,missing.get(i),null,"",scanLines,false)).setNegativeButton("Back",(d,w)->returnToCard(deckId,card)).create();copyDialog.setOnCancelListener(d->returnToCard(deckId,card));showProtectedDialog(copyDialog);
+        AlertDialog copyDialog=new PrivacyDialogBuilder().setTitle("Which missing copy?").setItems(labels,(d,i)->purchaseEditor(deckId,card,missing.get(i),null,newMoneyDraft(),scanLines,false)).setNegativeButton("Back",(d,w)->returnToCard(deckId,card)).create();copyDialog.setOnCancelListener(d->returnToCard(deckId,card));showProtectedDialog(copyDialog);
     }
     private boolean purchaseActive(String deckId,JSONObject card,int copy){return online&&!busy&&current!=null&&deckId.equals(current.optString("id"))&&DeckLogic.missing(card,copy,state());}
-    private void purchaseEditor(String deckId,JSONObject card,int copy,JSONObject selected,String entered,List<String> scanLines,boolean orderedDraft){
+    private void purchaseEditor(String deckId,JSONObject card,int copy,JSONObject selected,MoneyDraft entered,List<String> scanLines,boolean orderedDraft){
         if(!purchaseActive(deckId,card,copy)){info("Purchase not saved. Check the current deck and copy.");return;}
         JSONObject target=actual(card,copy);JSONObject meta=selected!=null?selected:printing(card,copy);
         String set=selected!=null?selected.optString("set"):target.optString("set"),number=selected!=null?selected.optString("collector_number"):target.optString("number");
@@ -858,28 +893,28 @@ public final class MainActivity extends Activity {
         TextView market=text("",13,accent);content.addView(market);content.addView(marketButton(meta,set,number,"View printing"));
         Runnable priceLabel=()->{try{double v=price(meta,Api.obj("finish",finish.getSelectedItem().toString()));market.setText(Double.isFinite(v)?"Market estimate: "+currency(v):"Market estimate unavailable");}catch(Exception ignored){market.setText("Market estimate unavailable");}};
         finish.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){priceLabel.run();}});priceLabel.run();
-        content.addView(text("Purchase price for this copy (NOK)",14,0xfff1f3f0));
-        EditText amount=input("Leave blank if unknown",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);amount.setText(entered);content.addView(amount);
+        content.addView(text("Purchase price for this copy",14,0xfff1f3f0));
+        CurrencyFields amount=new CurrencyFields(content,entered,true);
         double previous=state().optDouble(DeckLogic.paid(card),0);content.addView(text("Previously recorded total: "+String.format(Locale.UK,"%,.2f NOK",previous)+". This purchase is added to that total.",12,0xffc3cec4));
         CheckBox order=new CheckBox(this);order.setText("Ordered");order.setTextColor(0xffe8c45a);order.setChecked(orderedDraft);content.addView(order);
         CheckBox verify=new CheckBox(this);verify.setText("I have checked the card, printing and finish");content.addView(verify);
         Button change=button("Choose another printing",()->{});content.addView(change);
         AlertDialog dialog=new PrivacyDialogBuilder().setTitle("Record purchase").setView(scroll).setNegativeButton("Back",(d,w)->returnToCard(deckId,card)).setPositiveButton("Save purchase",null).create();dialog.setOnCancelListener(d->returnToCard(deckId,card));
-        change.setOnClickListener(v->{if(!purchaseActive(deckId,card,copy)){info("Wait for sync before changing printing.");return;}String draft=amount.getText().toString();dialog.dismiss();choosePurchasePrinting(deckId,card,copy,selected,draft,scanLines,order.isChecked());});
+        change.setOnClickListener(v->{if(!purchaseActive(deckId,card,copy)){info("Wait for sync before changing printing.");return;}MoneyDraft draft=amount.draft();dialog.dismiss();choosePurchasePrinting(deckId,card,copy,selected,draft,scanLines,order.isChecked());});
         dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             if(!verify.isChecked()){info("Confirm the printing before saving.");verify.setError("Confirm the card first");return;}
             if(!purchaseActive(deckId,card,copy)){dialog.dismiss();info("Purchase not saved. Reopen the card after sync.");return;}
             try{
                 String f=finish.getSelectedItem().toString();JSONObject version=null;
                 if(selected!=null||!f.equals(originalFinish))version=Api.obj("set",set,"number",number,"finish",f);
-                String enteredAmount=PurchaseLogic.amount(amount.getText().toString());
-                PurchaseLogic.patch(card,copy,state(),version,enteredAmount); // validate before dismissing
-                dialog.dismiss();savePurchase(deckId,card,copy,target,version,enteredAmount,order.isChecked());
-            }catch(Exception e){amount.setError(e.getMessage());}
+                JSONObject entry=amount.entry();
+                JSONObject validation=PurchaseLogic.patch(card,copy,state(),version,"");MoneyLogic.append(validation,card,state(),entry);
+                amount.remember();dialog.dismiss();savePurchase(deckId,card,copy,target,version,entry,order.isChecked());
+            }catch(Exception e){amount.amount.setError(e.getMessage());}
         }));
         showProtectedDialog(dialog);
     }
-    private void savePurchase(String deckId,JSONObject card,int copy,JSONObject expected,JSONObject version,String amount,boolean ordered){
+    private void savePurchase(String deckId,JSONObject card,int copy,JSONObject expected,JSONObject version,JSONObject entry,boolean ordered){
         if(!purchaseActive(deckId,card,copy))return;
         run("Checking collection and saving purchase…",()->{
             JSONArray latest=api.decks();JSONObject deck=null;for(int i=0;i<latest.length();i++){JSONObject d=latest.optJSONObject(i);if(d!=null&&deckId.equals(d.optString("id"))){deck=d;break;}}
@@ -888,10 +923,10 @@ public final class MainActivity extends Activity {
             if(fresh==null||copy>=fresh.optInt("qty"))throw new IOException("Card changed. Refresh the collection before recording the purchase.");
             JSONObject saved=DeckLogic.state(deck),actual=DeckLogic.actual(fresh,copy,saved);
             if(!DeckLogic.printKey(expected).equals(DeckLogic.printKey(actual))||!expected.optString("finish","unspecified").equals(actual.optString("finish","unspecified")))throw new IOException("Printing changed on another device. Refresh before saving.");
-            JSONObject patch=PurchaseLogic.patch(fresh,copy,saved,version,amount);if(ordered){patch.put(DeckLogic.key(fresh,copy),false);patch.put(DeckLogic.orderKey(fresh,copy),true);}return api.patch(deckId,patch);
+            JSONObject patch=PurchaseLogic.patch(fresh,copy,saved,version,"");MoneyLogic.append(patch,fresh,saved,entry);if(ordered){patch.put(DeckLogic.key(fresh,copy),false);patch.put(DeckLogic.orderKey(fresh,copy),true);}return api.patch(deckId,patch);
         },row->{replaceDeck(row);if("Missing".equals(mode))mode="All";revealPurchased=card.optString("name");showCollection();info((ordered?"Order saved · ":"Purchase saved · ")+card.optString("name"));if(version!=null)refreshPrices();});
     }
-    private void choosePurchasePrinting(String deckId,JSONObject card,int copy,JSONObject selected,String entered,List<String> scanLines,boolean orderedDraft){
+    private void choosePurchasePrinting(String deckId,JSONObject card,int copy,JSONObject selected,MoneyDraft entered,List<String> scanLines,boolean orderedDraft){
         if(!purchaseActive(deckId,card,copy))return;
         run("Finding paper printings…",()->fetchPrintings(card,scanLines),options->{
             if(!purchaseActive(deckId,card,copy))return;
