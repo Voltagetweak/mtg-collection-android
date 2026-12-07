@@ -54,7 +54,7 @@ final class Api {
     JSONArray decks()throws Exception{return (JSONArray)request(base+"/rest/v1/mtg_decks?select=id,title,cards,state,updated_at&order=title","GET",null,true,token(),null);}
     JSONObject patchOrderSnapshot(JSONObject row,JSONObject patch)throws Exception{
         String id=row.getString("id"),stamp=row.getString("updated_at");JSONObject merged=VendorOrders.merge(DeckLogic.state(row),patch);
-        java.time.Instant old=java.time.OffsetDateTime.parse(stamp).toInstant(),next=java.time.Instant.now();if(!next.isAfter(old))next=old.plusMillis(1);
+        java.time.Instant old=java.time.OffsetDateTime.parse(stamp).toInstant(),next=java.time.Instant.now();if(next.isBefore(old.plusMillis(1)))next=old.plusMillis(1);
         String path="/rest/v1/mtg_decks?id=eq."+java.net.URLEncoder.encode(id,"UTF-8")+"&updated_at=eq."+java.net.URLEncoder.encode(stamp,"UTF-8")+"&select=id,title,cards,state,updated_at";
         Object result=request(base+path,"PATCH",obj("state",merged,"updated_at",next.toString()),true,token(),"return=representation");
         if(!(result instanceof JSONArray)||((JSONArray)result).length()!=1)throw new IOException("Collection changed on another device. Sync and retry.");
