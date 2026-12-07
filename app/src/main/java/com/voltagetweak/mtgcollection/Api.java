@@ -52,6 +52,14 @@ final class Api {
     private void requireAal2()throws Exception{if(access==null)throw new IOException("Sign in first");String[] p=access.split("\\.");if(p.length!=3||!"aal2".equals(new JSONObject(new String(Base64.decode(p[1],Base64.URL_SAFE|Base64.NO_WRAP|Base64.NO_PADDING),StandardCharsets.UTF_8)).optString("aal")))throw new AuthRequired();}
     private String token()throws Exception{requireAal2();if(System.currentTimeMillis()+60000>=expiresAt){renew(refresh);}return access;}
     JSONArray decks()throws Exception{return (JSONArray)request(base+"/rest/v1/mtg_decks?select=id,title,cards,state,updated_at&order=title","GET",null,true,token(),null);}
+    JSONObject patchOrderSnapshot(JSONObject row,JSONObject patch)throws Exception{
+        String id=row.getString("id"),stamp=row.getString("updated_at");JSONObject merged=VendorOrders.merge(DeckLogic.state(row),patch);
+        java.time.Instant old=java.time.OffsetDateTime.parse(stamp).toInstant(),next=java.time.Instant.now();if(!next.isAfter(old))next=old.plusMillis(1);
+        String path="/rest/v1/mtg_decks?id=eq."+java.net.URLEncoder.encode(id,"UTF-8")+"&updated_at=eq."+java.net.URLEncoder.encode(stamp,"UTF-8")+"&select=id,title,cards,state,updated_at";
+        Object result=request(base+path,"PATCH",obj("state",merged,"updated_at",next.toString()),true,token(),"return=representation");
+        if(!(result instanceof JSONArray)||((JSONArray)result).length()!=1)throw new IOException("Collection changed on another device. Sync and retry.");
+        return ((JSONArray)result).getJSONObject(0);
+    }
     JSONObject patch(String id,JSONObject patch)throws Exception{Object r=request(base+"/rest/v1/rpc/mtg_patch","POST",obj("p_id",id,"p_patch",patch),true,token(),null);return r instanceof JSONArray?((JSONArray)r).getJSONObject(0):(JSONObject)r;}
     JSONObject add(JSONObject deck)throws Exception{JSONObject body=obj("title",deck.getString("title"),"cards",deck.getJSONArray("cards"),"state",deck.optJSONObject("state")!=null?deck.getJSONObject("state"):obj());return ((JSONArray)request(base+"/rest/v1/mtg_decks?select=id,title,cards,state,updated_at","POST",body,true,token(),"return=representation")).getJSONObject(0);}
     void signOut(){forgetRemember();try{if(access!=null){if(System.currentTimeMillis()+60000>=expiresAt)renew(refresh);auth("/logout?scope=local","POST",obj(),access);}}catch(Exception ignored){}finally{clear();}}
