@@ -207,7 +207,7 @@ public final class MainActivity extends Activity {
         if(!online||current==null||busy){info("Wait for sync before changing status.");return;}
         if(copy<0||copy>=card.optInt("qty"))return;
         JSONObject saved=state();int a=DeckLogic.totalOwned(card,saved),b=DeckLogic.totalOrdered(card,saved);boolean wasOwned=saved.optBoolean(DeckLogic.key(card,copy)),wasOrdered=DeckLogic.isOrdered(card,copy,saved);
-        if(ordered&&!wasOrdered){editQuantities(card,Math.max(0,a-(wasOwned?1:0)),Math.min(DeckLogic.MAX_COPIES,b+1));return;}
+        if(ordered&&!wasOrdered){editQuantities(card,a,Math.min(DeckLogic.MAX_COPIES,b+1));return;}
         if(card.optInt("qty")>1||a>1||b>1||DeckLogic.extra(saved,DeckLogic.extraOwnedKey(card))>0||DeckLogic.extra(saved,DeckLogic.extraOrderedKey(card))>0){editQuantities(card,owned&&!wasOwned?Math.min(DeckLogic.MAX_COPIES,a+1):a,owned&&!wasOwned&&wasOrdered?Math.max(0,b-1):b);return;}
         try{savePatch(DeckLogic.quantityPatch(card,saved,owned?1:0,ordered?1:0),false);}catch(Exception e){error("Status not saved",e);}
     }
