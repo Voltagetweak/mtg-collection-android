@@ -501,25 +501,23 @@ public final class MainActivity extends Activity {
     private void dismissCardSheet(){if(cardSheet!=null){Dialog d=cardSheet;cardSheet=null;d.dismiss();openDialogs.remove(d);}}
     private final class CardSheet {
         final Dialog dialog=new Dialog(MainActivity.this);
-        final LinearLayout body=column(),content=column();
+        final LinearLayout body=column(),content=column(),header=horizontal();
         final Button close,save;
         CardSheet(String heading,String subtitle,boolean editable){
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
             body.setBackground(sheetBackground());body.setPadding(dp(16),dp(8),dp(16),dp(12));
-            View handle=new View(MainActivity.this);handle.setBackground(round(blend(panel,accent,.4f),blend(panel,accent,.4f)));
-            LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(dp(36),dp(4));hp.gravity=Gravity.CENTER_HORIZONTAL;hp.bottomMargin=dp(8);body.addView(handle,hp);
-            LinearLayout header=horizontal();header.setGravity(Gravity.CENTER_VERTICAL);LinearLayout labels=column();header.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+            header.setGravity(Gravity.CENTER_VERTICAL);LinearLayout labels=column();header.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
             TextView title=boldText(heading,20,0xfff4f7f1);title.setMaxLines(3);labels.addView(title);labels.addView(text(subtitle,12,accent));
             close=compactButton("Close",dialog::dismiss);header.addView(close,new LinearLayout.LayoutParams(dp(68),dp(44)));body.addView(header);
             ScrollView scroll=new ScrollView(MainActivity.this);scroll.setFillViewport(false);content.setPadding(0,dp(4),0,dp(8));scroll.addView(content,new ScrollView.LayoutParams(-1,-2));body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-            save=button(editable?"Save changes":"Done",dialog::dismiss);body.addView(save,new LinearLayout.LayoutParams(-1,dp(50)));
+            save=button(editable?"Save changes":"Done",dialog::dismiss);save.setBackground(round(blend(panel,accent,.18f),accent));body.addView(save,new LinearLayout.LayoutParams(-1,dp(50)));
         }
         void show(int maxDp,float fraction){
             dismissCardSheet();if(isFinishing()||isDestroyed())return;cardSheet=dialog;dialog.setContentView(body);dialog.setCancelable(true);dialog.setCanceledOnTouchOutside(false);
             dialog.setOnDismissListener(d->{openDialogs.remove(dialog);if(cardSheet==dialog)cardSheet=null;});
             Window w=dialog.getWindow();if(w!=null){w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setDimAmount(.55f);w.setGravity(Gravity.BOTTOM);w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);protect(w);}
             body.setFocusableInTouchMode(true);body.requestFocus();dialog.show();openDialogs.add(dialog);updateScreenshotProtection();
-            if(w!=null){int h=getWindow().getDecorView().getHeight();if(h<=0)h=getResources().getDisplayMetrics().heightPixels;w.setLayout(-1,Math.min(dp(maxDp),Math.round(h*fraction)));w.setGravity(Gravity.BOTTOM);}
+            if(w!=null){int h=getWindow().getDecorView().getHeight();if(h<=0)h=getResources().getDisplayMetrics().heightPixels;int width=getWindow().getDecorView().getWidth();if(width<=0)width=getResources().getDisplayMetrics().widthPixels;int spec=View.MeasureSpec.makeMeasureSpec(Math.max(1,width-dp(32)),View.MeasureSpec.EXACTLY),unspecified=View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED);header.measure(spec,unspecified);content.measure(spec,unspecified);int desired=header.getMeasuredHeight()+content.getMeasuredHeight()+dp(70);w.setLayout(-1,Math.min(desired,Math.min(dp(maxDp),Math.round(h*fraction))));w.setGravity(Gravity.BOTTOM);}
         }
         void leave(java.util.function.BooleanSupplier dirty,Runnable action){
             if(!dirty.getAsBoolean()){dialog.dismiss();action.run();return;}
@@ -565,7 +563,7 @@ public final class MainActivity extends Activity {
             receive.setVisibility(editable&&b>0?View.VISIBLE:View.GONE);receive.setEnabled(editable&&ok&&a<DeckLogic.MAX_COPIES&&b>0);
             if(ok){try{draft=cloneState(base);JSONObject patch=DeckLogic.quantityPatch(card,base,a,b);for(String k:patch.keySet())draft.put(k,patch.get(k));}catch(Exception e){throw new IllegalStateException(e);}
                 int required=card.optInt("qty"),covered=Math.min(required,a),transit=Math.min(required-covered,b);
-                hint.setText(covered+" / "+required+" in deck · "+(required-covered-transit)+" needed"+(a>required||b>required-covered?"\nExtra copies tracked separately.":""));
+                hint.setText(covered+" / "+required+" in deck · "+transit+" ordered · "+(required-covered-transit)+" needed"+(a>required||b>required-covered?"\nExtra copies tracked separately.":""));
             }else hint.setText("Enter whole numbers from 0 to 999.");
             syncChecks();
         }
