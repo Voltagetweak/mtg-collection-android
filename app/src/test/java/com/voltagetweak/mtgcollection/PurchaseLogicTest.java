@@ -52,13 +52,13 @@ public class PurchaseLogicTest {
         JSONObject card=new JSONObject().put("name","Forest").put("qty",1);
         JSONObject state=new JSONObject().put("Forest#0",true);
         JSONObject patch=DeckLogic.quantityPatch(card,state,2,3);
-        for(String k:patch.keySet())state.put(k,patch.get(k));
+        for(java.util.Iterator<?> it=patch.keys();it.hasNext();){String k=(String)it.next();state.put(k,patch.get(k));}
         assertEquals(1,DeckLogic.owned(card,state));
         assertEquals(0,DeckLogic.ordered(card,state));
         assertEquals(2,DeckLogic.totalOwned(card,state));
         assertEquals(3,DeckLogic.totalOrdered(card,state));
         patch=DeckLogic.quantityPatch(card,state,0,3);
-        for(String k:patch.keySet())state.put(k,patch.get(k));
+        for(java.util.Iterator<?> it=patch.keys();it.hasNext();){String k=(String)it.next();state.put(k,patch.get(k));}
         assertEquals(0,DeckLogic.owned(card,state));
         assertEquals(1,DeckLogic.ordered(card,state));
         assertEquals(3,DeckLogic.totalOrdered(card,state));
