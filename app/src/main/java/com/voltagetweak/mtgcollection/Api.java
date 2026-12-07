@@ -57,5 +57,6 @@ final class Api {
     void signOut(){forgetRemember();try{if(access!=null){if(System.currentTimeMillis()+60000>=expiresAt)renew(refresh);auth("/logout?scope=local","POST",obj(),access);}}catch(Exception ignored){}finally{clear();}}
     void clear(){access=null;refresh=null;expiresAt=0;remembered=null;}
     JSONObject scry(String path,JSONObject body)throws Exception{String url=path.startsWith("https://")?path:"https://api.scryfall.com"+path;return (JSONObject)request(url,body==null?"GET":"POST",body,false,null,null);}
+    double purchaseFx(String currency)throws Exception{if(!MoneyLogic.CURRENCIES.contains(currency))throw new IOException("Unsupported currency");if("NOK".equals(currency))return 1;return ((JSONObject)request("https://api.frankfurter.dev/v1/latest?base="+currency+"&symbols=NOK","GET",null,false,null,null)).getJSONObject("rates").getDouble("NOK");}
     double fx()throws Exception{return ((JSONObject)request("https://api.frankfurter.dev/v1/latest?base=EUR&symbols=NOK","GET",null,false,null,null)).getJSONObject("rates").getDouble("NOK");}
 }
