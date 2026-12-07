@@ -180,6 +180,8 @@ public final class MainActivity extends Activity {
     private Uri scanUri;
     private LinearLayout root;
     private TextView status,summary,themeText;
+    private LinearLayout orderedSummary;
+    private TextView orderedMarketText,orderedPaidText,orderedNote;
     private ProgressBar collectionProgress;
     private AbsListView list;
     private boolean gridView=true;
@@ -371,6 +373,7 @@ public final class MainActivity extends Activity {
         EditText search=input("Find a card…",InputType.TYPE_CLASS_TEXT);search.setText(query);search.setTextSize(15);search.setMinHeight(dp(44));search.setPadding(dp(6),dp(3),dp(6),dp(3));search.setSingleLine(true);root.addView(search,new LinearLayout.LayoutParams(-1,dp(44)));
         LinearLayout filters=horizontal();Spinner filter=new Spinner(this);filter.setContentDescription("Ownership filter");String[] modes={"All","Missing","Owned","Ordered"};filter.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,modes));filter.setSelection(Arrays.asList(modes).indexOf(mode));half(filters,filter);
         Spinner sorter=new Spinner(this);sorter.setContentDescription("Sort cards");String[] sorts={"Deck order","Name A–Z","Price high","Price low"};sorter.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,sorts));sorter.setSelection(Arrays.asList(sorts).indexOf(sortMode));half(filters,sorter);root.addView(filters,new LinearLayout.LayoutParams(-1,dp(44)));
+        orderedSummary=column();orderedSummary.setPadding(dp(10),dp(6),dp(10),dp(6));orderedSummary.setBackground(round(panel,blend(panel,0xffe8c45a,.6f)));LinearLayout metrics=horizontal();LinearLayout marketGroup=column(),paidGroup=column();marketGroup.addView(text("Market value",11,0xffc3cec4));orderedMarketText=boldText("",15,0xffe8c45a);marketGroup.addView(orderedMarketText);paidGroup.addView(text("Amount paid",11,0xffc3cec4));orderedPaidText=boldText("",15,0xfff3f5f1);paidGroup.addView(orderedPaidText);half(metrics,marketGroup);half(metrics,paidGroup);orderedSummary.addView(metrics);orderedNote=text("",11,0xffc3cec4);orderedSummary.addView(orderedNote);orderedSummary.setVisibility(View.GONE);root.addView(orderedSummary);
         adapter=new CardAdapter();
         if(gridView){GridView grid=new GridView(this);grid.setNumColumns(Math.max(1,Math.min(4,(getResources().getConfiguration().screenWidthDp-20)/158)));grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);grid.setHorizontalSpacing(dp(8));grid.setVerticalSpacing(dp(8));list=grid;}
         else{ListView rows=new ListView(this);rows.setDivider(new android.graphics.drawable.ColorDrawable(bg));rows.setDividerHeight(dp(7));list=rows;}
@@ -378,18 +381,19 @@ public final class MainActivity extends Activity {
         if(!revealPurchased.isEmpty()){for(int i=0;i<adapter.items.size();i++)if(revealPurchased.equals(adapter.items.get(i).optString("name"))){anchor=i;break;}revealPurchased="";}
         if(adapter.getCount()>0&&anchor>0)list.setSelection(Math.min(anchor,adapter.getCount()-1));
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int st,int before,int count){query=s.toString();adapter.rebuild();}public void afterTextChanged(Editable e){}});
-        filter.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){String next=(String)p.getItemAtPosition(pos);if(!mode.equals(next)){mode=next;adapter.rebuild();list.setSelection(0);}}});
+        filter.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){String next=(String)p.getItemAtPosition(pos);if(!mode.equals(next)){mode=next;adapter.rebuild();updateOrderedSummary(totals());list.setSelection(0);}}});
         sorter.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){String next=(String)p.getItemAtPosition(pos);if(!sortMode.equals(next)){sortMode=next;adapter.rebuild();}}});
         updateSummary();
     }
     private String valueLabel(double amount,int priced,int count){if(count==0)return currency(0);if(priced==0)return "Unavailable";return currency(amount)+(priced<count?"*":"");}
     private static final class Totals {
-        int total,owned,ordered,extraOwned,extraOrdered,priced,ownedPriced,missingPriced,orderedPriced,paidEntries;double full,ownedTotal,remaining,orderedTotal,spent;
+        int total,owned,ordered,extraOwned,extraOrdered,priced,ownedPriced,missingPriced,orderedPriced,paidEntries,orderNames,orderCostsKnown,orderCostsComplete;double full,ownedTotal,remaining,orderedTotal,spent,orderedPaid;
     }
     private Totals totals(){
         Totals t=new Totals();JSONArray ca=cards();JSONObject saved=state();
         for(int j=0;j<ca.length();j++){JSONObject c=ca.optJSONObject(j);if(c==null)continue;int q=c.optInt("qty");t.total+=q;t.owned+=DeckLogic.owned(c,saved);t.ordered+=DeckLogic.ordered(c,saved);t.extraOwned+=DeckLogic.extra(saved,DeckLogic.extraOwnedKey(c));t.extraOrdered+=DeckLogic.extra(saved,DeckLogic.extraOrderedKey(c));
             double paid=saved.optDouble(DeckLogic.paid(c),Double.NaN);if(Double.isFinite(paid)){t.spent+=paid;t.paidEntries++;}
+            if(DeckLogic.totalOrdered(c,saved)>0){t.orderNames++;JSONObject e=OrderCosts.known(c,saved);if(e!=null){t.orderCostsKnown++;t.orderedPaid+=e.optDouble("nok");if(e.optBoolean("complete"))t.orderCostsComplete++;}}
             for(int i=0;i<q;i++){double p=price(printing(c,i),actual(c,i));if(Double.isFinite(p)){t.priced++;t.full+=p;if(saved.optBoolean(DeckLogic.key(c,i))){t.ownedPriced++;t.ownedTotal+=p;}else if(DeckLogic.isOrdered(c,i,saved)){t.orderedPriced++;t.orderedTotal+=p;}else{t.missingPriced++;t.remaining+=p;}}}}
         return t;
     }
@@ -397,18 +401,28 @@ public final class MainActivity extends Activity {
         if(current==null){summary.setText("No deck selected");return;}
         Totals t=totals();int pct=t.total==0?0:Math.round(100f*t.owned/t.total);
         collectionProgress.setProgress(t.total==0?0:Math.round(1000f*t.owned/t.total));collectionProgress.setContentDescription("Collection completion: "+pct+" percent");
-        summary.setText(t.owned+" / "+t.total+" owned · "+pct+"% · "+t.ordered+" ordered · "+(t.total-t.owned-t.ordered)+" needed");
+        summary.setText(t.owned+" / "+t.total+" owned · "+pct+"% · "+t.ordered+" ordered · "+(t.total-t.owned-t.ordered)+" needed");updateOrderedSummary(t);
     }
     private void statRow(LinearLayout parent,String label,String value,String detail){
         LinearLayout tile=column();tile.setPadding(dp(14),dp(8),dp(14),dp(8));tile.setBackground(round(panel,blend(panel,accent,.25f)));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(8);parent.addView(tile,lp);
         tile.addView(text(label,14,0xffd6e4d5));tile.addView(boldText(value,22,0xfff4f7f1));tile.addView(text(detail,12,0xffb7c8b9));
     }
+    private String orderedPaidLabel(Totals t){if(t.orderNames==0)return "0.00 NOK";if(t.orderCostsKnown==0)return "Not recorded";return String.format(Locale.UK,"%,.2f NOK",t.orderedPaid)+(t.orderCostsComplete<t.orderNames?"*":"");}
+    private void updateOrderedSummary(Totals t){
+        if(orderedSummary==null)return;orderedSummary.setVisibility("Ordered".equals(mode)?View.VISIBLE:View.GONE);
+        orderedMarketText.setText(valueLabel(t.orderedTotal,t.orderedPriced,t.ordered+t.extraOrdered));
+        orderedPaidText.setText(orderedPaidLabel(t));
+        orderedNote.setText((t.ordered+t.extraOrdered)+" ordered copies · entire deck"+(t.orderedPriced<t.ordered+t.extraOrdered?" · Market value incomplete":"")+(t.orderCostsComplete<t.orderNames?" · Paid cost incomplete":""));
+    }
+    private String orderedCardValue(JSONObject c,JSONObject saved){int count=DeckLogic.totalOrdered(c,saved),priced=0;double sum=0;for(int i=0;i<c.optInt("qty");i++)if(DeckLogic.isOrdered(c,i,saved)){double p=price(printing(c,i),actual(c,i));if(Double.isFinite(p)){sum+=p;priced++;}}return valueLabel(sum,priced,count);}
+    private String orderedCardPaid(JSONObject c,JSONObject saved){JSONObject e=OrderCosts.known(c,saved);return e==null?"Not recorded":String.format(Locale.UK,"%,.2f NOK",e.optDouble("nok"))+(e.optBoolean("complete")?"":"*");}
     private void showStatistics(){
         if(current==null||busy){info("Wait for sync before opening statistics.");return;}
         Totals t=totals();LinearLayout body=column();body.setPadding(dp(16),dp(10),dp(16),dp(12));body.setBackgroundColor(bg);
         body.addView(boldText(current.optString("title"),16,0xfff4f7f1));body.addView(text(t.owned+" of "+t.total+" cards owned",14,accent));if(t.extraOwned+t.extraOrdered>0)body.addView(text("Extra copies: "+t.extraOwned+" owned · "+t.extraOrdered+" ordered",14,accent));
         statRow(body,"Estimated cost to finish",valueLabel(t.remaining,t.missingPriced,t.total-t.owned-t.ordered),"Market estimate for cards you still need; shipping not included.");
-        statRow(body,"Ordered cards",valueLabel(t.orderedTotal,t.orderedPriced,t.ordered),t.ordered+" copies on the way.");
+        statRow(body,"Ordered market value",valueLabel(t.orderedTotal,t.orderedPriced,t.ordered+t.extraOrdered),(t.ordered+t.extraOrdered)+" copies on order. Extra copies have no individual market estimate.");
+        statRow(body,"Ordered amount paid",orderedPaidLabel(t),t.orderCostsComplete+" / "+t.orderNames+" ordered card entries fully priced. *Partial or unallocated costs.");
         statRow(body,"Recorded spending",String.format(Locale.UK,"%,.2f NOK",t.spent),t.paidEntries==0?"No purchase prices recorded yet.":"Total of entered purchase prices, not a market estimate.");
         statRow(body,"Estimated value of owned cards",valueLabel(t.ownedTotal,t.ownedPriced,t.owned),"Current market estimate for cards marked as owned.");
         statRow(body,"Estimated full deck value",valueLabel(t.full,t.priced,t.total),"Current market estimate for all selected printings.");
@@ -443,9 +457,9 @@ public final class MainActivity extends Activity {
             LinearLayout col=column();if(!grid)col.setPadding(dp(10),0,0,0);row.addView(col,new LinearLayout.LayoutParams(grid?-1:0,-2,grid?0:1));
             TextView title=boldText(c.optString("name"),grid?14:16,0xfff1f3f0);tileText(col,title,grid?14:16,2,grid);title.setOnClickListener(w->details(c));title.setFocusable(false);
             tileText(col,text(v.optString("set").toUpperCase(Locale.ROOT)+" #"+v.optString("number")+(qty>1?" · copy "+(shown+1):""),11,0xffc3cec4),11,1,grid);
-            double p=price(meta,v);tileText(col,boldText(Double.isFinite(p)?"Est. "+currency(p):"Price unavailable",13,accent),13,1,grid);
+            double p=price(meta,v);tileText(col,boldText("Ordered".equals(mode)?"Est. "+orderedCardValue(c,saved):Double.isFinite(p)?"Est. "+currency(p):"Price unavailable",13,accent),13,1,grid);
             double paid=saved.optDouble(DeckLogic.paid(c),Double.NaN);
-            String paidLabel=Double.isFinite(paid)?"Paid"+(qty>1?" total":"")+": "+String.format(Locale.UK,"%,.2f NOK",paid):"";
+            String paidLabel="Ordered".equals(mode)?"Paid: "+orderedCardPaid(c,saved):Double.isFinite(paid)?"Paid"+(qty>1?" total":"")+": "+String.format(Locale.UK,"%,.2f NOK",paid):"";
             if(grid||!paidLabel.isEmpty())tileText(col,text(paidLabel,11,0xffc3cec4),11,1,grid);
             LinearLayout controls=grid?column():horizontal();controls.setGravity(Gravity.CENTER_VERTICAL);
             boolean copyOwned=saved.optBoolean(DeckLogic.key(c,shown)),copyOrdered=DeckLogic.isOrdered(c,shown,saved);
@@ -644,6 +658,7 @@ public final class MainActivity extends Activity {
         }
         toolSection(sheet.content,"RECORDED PURCHASE PRICE");LinearLayout cost=toolGroup(sheet.content);cost.setPadding(dp(10),dp(4),dp(10),dp(6));cost.addView(priceContent);JSONArray history=MoneyLogic.history(card,before);cost.addView(text(history!=null&&history.length()>1?"Total from "+history.length()+" purchase entries. Editing replaces the recorded total and its currency history.":"Total paid for this card. The NOK value is fixed when saved.",12,0xffb7c8b9));
         if(history!=null&&history.length()>1){LinearLayout entries=column();entries.setVisibility(View.GONE);for(int n=0;n<history.length();n++){JSONObject e=history.optJSONObject(n);entries.addView(text(e.optString("amount")+" "+e.optString("currency")+" × "+e.optString("rate")+" = "+String.format(Locale.UK,"%,.2f NOK",e.optDouble("nok")),12,0xffb7c8b9));}Button showHistory=compactButton("View purchase breakdown",()->entries.setVisibility(entries.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));cost.addView(showHistory);cost.addView(entries);}
+        if(DeckLogic.totalOrdered(card,before)>0){toolSection(sheet.content,"ORDERED COST");LinearLayout allocation=toolGroup(sheet.content);allocation.setPadding(dp(10),dp(5),dp(10),dp(7));allocation.addView(text("Paid for ordered copies: "+orderedCardPaid(card,before),14,0xffe8c45a));if(online)allocation.addView(compactButton("Allocate ordered cost",()->sheet.leave(dirty,()->editOrderedCost(card))));}
         sheet.guard(dirty);sheet.save.setOnClickListener(w->{
             if(!online){sheet.dialog.dismiss();return;}if(current==null||!deckId.equals(current.optString("id"))||busy){info("Wait for sync and try again; changes have not been saved.");return;}
             try{JSONObject patch=q.patch();if(paid.dirty()){MoneyLogic.replace(patch,card,paid.entry());paid.remember();}
@@ -651,7 +666,15 @@ public final class MainActivity extends Activity {
             }catch(Exception e){if(!q.valid())q.have.setError("Enter 0 to 999 copies.");else paid.amount.setError("Enter a valid amount and exchange rate.");}
         });sheet.show(740,.90f);
     }
-    private void savePatch(JSONObject patch,boolean pricesChanged){if(!online||current==null)return;if(busy){error("Not saved",new IOException("Another operation is running. Please reopen the card and retry your changes."));return;}String id=current.optString("id");run("Saving changes…",()->api.patch(id,patch),row->{replaceDeck(row);
+    private void editOrderedCost(JSONObject card){
+        if(!online||busy||current==null)return;String id=current.optString("id");JSONObject before=state();double total=OrderCosts.total(card,before);
+        if(!Double.isFinite(total)){info("Record the purchase price first.");details(card);return;}
+        CardSheet sheet=new CardSheet(card.optString("name"),"Allocate recorded spending to ordered copies",true);LinearLayout group=toolGroup(sheet.content);group.setPadding(dp(12),dp(8),dp(12),dp(8));
+        group.addView(text(String.format(Locale.UK,"Recorded total: %,.2f NOK",total),14,accent));group.addView(text("Enter the part of the total paid for copies still on order. This does not change total spending.",13,0xffc3cec4));
+        EditText amount=input("Ordered amount paid (NOK)",InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);JSONObject known=OrderCosts.known(card,before);if(known!=null)amount.setText(java.math.BigDecimal.valueOf(known.optDouble("nok")).toPlainString());group.addView(amount);
+        group.addView(text("Leave blank if unknown.",12,0xffb7c8b9));sheet.save.setOnClickListener(v->{if(!online||busy||current==null||!id.equals(current.optString("id")))return;try{String raw=amount.getText().toString().trim();JSONObject patch=Api.obj(OrderCosts.key(card),raw.isEmpty()?JSONObject.NULL:OrderCosts.allocation(card,state(),MoneyLogic.decimal(raw,2).doubleValue(),true));sheet.dialog.dismiss();savePatch(patch,false);}catch(Exception e){amount.setError("Enter an amount between 0 and the recorded total.");}});sheet.show(400,.6f);
+    }
+    private void savePatch(JSONObject patch,boolean pricesChanged){if(!online||current==null)return;if(busy){error("Not saved",new IOException("Another operation is running. Please reopen the card and retry your changes."));return;}try{JSONArray ca=cards();JSONObject before=state();for(int i=0;i<ca.length();i++){JSONObject c=ca.optJSONObject(i);if(c!=null)OrderCosts.invalidate(c,before,patch);}}catch(Exception e){error("Not saved",e);return;}String id=current.optString("id");run("Saving changes…",()->api.patch(id,patch),row->{replaceDeck(row);
         if(!"All".equals(mode)){JSONArray ca=cards();for(int j=0;j<ca.length();j++){JSONObject c=ca.optJSONObject(j);if(c==null)continue;boolean ownershipChanged=patch.has(DeckLogic.extraOwnedKey(c))||patch.has(DeckLogic.extraOrderedKey(c));for(int i=0;i<c.optInt("qty");i++)if((patch.opt(DeckLogic.key(c,i)) instanceof Boolean||patch.opt(DeckLogic.orderKey(c,i)) instanceof Boolean)){ownershipChanged=true;break;}if(!ownershipChanged)continue;int owned=DeckLogic.owned(c,state()),ordered=DeckLogic.ordered(c,state());if(("Missing".equals(mode)&&owned+ordered>=c.optInt("qty"))||("Owned".equals(mode)&&owned==0)||("Ordered".equals(mode)&&DeckLogic.totalOrdered(c,state())==0)){mode="All";revealPurchased=c.optString("name");break;}}}
         showCollection();if(pricesChanged)refreshPrices();});}
     private String printingArt(JSONObject p,String size){
@@ -924,7 +947,7 @@ public final class MainActivity extends Activity {
             if(fresh==null||copy>=fresh.optInt("qty"))throw new IOException("Card changed. Refresh the collection before recording the purchase.");
             JSONObject saved=DeckLogic.state(deck),actual=DeckLogic.actual(fresh,copy,saved);
             if(!DeckLogic.printKey(expected).equals(DeckLogic.printKey(actual))||!expected.optString("finish","unspecified").equals(actual.optString("finish","unspecified")))throw new IOException("Printing changed on another device. Refresh before saving.");
-            JSONObject patch=PurchaseLogic.patch(fresh,copy,saved,version,"");MoneyLogic.append(patch,fresh,saved,entry);if(ordered){patch.put(DeckLogic.key(fresh,copy),false);patch.put(DeckLogic.orderKey(fresh,copy),true);}return api.patch(deckId,patch);
+            JSONObject patch=PurchaseLogic.patch(fresh,copy,saved,version,"");MoneyLogic.append(patch,fresh,saved,entry);if(ordered){patch.put(DeckLogic.key(fresh,copy),false);patch.put(DeckLogic.orderKey(fresh,copy),true);}OrderCosts.purchase(fresh,saved,patch,entry,ordered);return api.patch(deckId,patch);
         },row->{replaceDeck(row);if("Missing".equals(mode))mode="All";revealPurchased=card.optString("name");showCollection();info((ordered?"Order saved · ":"Purchase saved · ")+card.optString("name"));if(version!=null)refreshPrices();});
     }
     private void choosePurchasePrinting(String deckId,JSONObject card,int copy,JSONObject selected,MoneyDraft entered,List<String> scanLines,boolean orderedDraft){
