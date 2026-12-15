@@ -373,7 +373,7 @@ public final class MainActivity extends Activity {
         EditText search=input("Find a card…",InputType.TYPE_CLASS_TEXT);search.setText(query);search.setTextSize(15);search.setMinHeight(dp(44));search.setPadding(dp(6),dp(3),dp(6),dp(3));search.setSingleLine(true);root.addView(search,new LinearLayout.LayoutParams(-1,dp(44)));
         LinearLayout filters=horizontal();Spinner filter=new Spinner(this);filter.setContentDescription("Ownership filter");String[] modes={"All","Missing","Owned","Ordered"};filter.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,modes));filter.setSelection(Arrays.asList(modes).indexOf(mode));half(filters,filter);
         Spinner sorter=new Spinner(this);sorter.setContentDescription("Sort cards");String[] sorts={"Deck order","Name A–Z","Price high","Price low"};sorter.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,sorts));sorter.setSelection(Arrays.asList(sorts).indexOf(sortMode));half(filters,sorter);root.addView(filters,new LinearLayout.LayoutParams(-1,dp(44)));
-        orderedSummary=column();orderedSummary.setPadding(dp(10),dp(6),dp(10),dp(6));orderedSummary.setBackground(round(panel,blend(panel,0xffe8c45a,.6f)));LinearLayout metrics=horizontal();LinearLayout marketGroup=column(),paidGroup=column();filteredMarketLabel=text("Market value",11,0xffc3cec4);marketGroup.addView(filteredMarketLabel);orderedMarketText=boldText("",15,0xffe8c45a);marketGroup.addView(orderedMarketText);filteredSecondLabel=text("Copies",11,0xffc3cec4);paidGroup.addView(filteredSecondLabel);orderedPaidText=boldText("",15,0xfff3f5f1);paidGroup.addView(orderedPaidText);half(metrics,marketGroup);half(metrics,paidGroup);orderedSummary.addView(metrics);orderedNote=text("",11,0xffc3cec4);orderedSummary.addView(orderedNote);orderedSummary.setVisibility(View.GONE);root.addView(orderedSummary);
+        orderedSummary=column();orderedSummary.setPadding(dp(10),dp(7),dp(10),dp(7));orderedSummary.setBackground(round(panel,blend(panel,0xffe8c45a,.6f)));LinearLayout metrics=horizontal();LinearLayout marketGroup=column(),paidGroup=column();filteredMarketLabel=text("Market value",11,0xffc3cec4);marketGroup.addView(filteredMarketLabel);orderedMarketText=boldText("",15,0xffe8c45a);marketGroup.addView(orderedMarketText);filteredSecondLabel=text("Cards",11,0xffc3cec4);paidGroup.addView(filteredSecondLabel);orderedPaidText=boldText("",15,0xfff3f5f1);paidGroup.addView(orderedPaidText);metrics.addView(marketGroup,new LinearLayout.LayoutParams(0,-2,1));LinearLayout.LayoutParams secondMetric=new LinearLayout.LayoutParams(0,-2,1);secondMetric.leftMargin=dp(10);metrics.addView(paidGroup,secondMetric);orderedSummary.addView(metrics);orderedNote=text("",11,0xffc3cec4);orderedSummary.addView(orderedNote);for(TextView t:Arrays.asList(filteredMarketLabel,orderedMarketText,filteredSecondLabel,orderedPaidText,orderedNote)){t.setIncludeFontPadding(false);t.setPadding(0,dp(1),0,dp(1));}orderedNote.setPadding(0,dp(5),0,0);orderedSummary.setVisibility(View.GONE);LinearLayout.LayoutParams summaryParams=new LinearLayout.LayoutParams(-1,-2);summaryParams.setMargins(0,dp(2),0,dp(8));root.addView(orderedSummary,summaryParams);
         adapter=new CardAdapter();
         if(gridView){GridView grid=new GridView(this);grid.setNumColumns(Math.max(1,Math.min(4,(getResources().getConfiguration().screenWidthDp-20)/158)));grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);grid.setHorizontalSpacing(dp(8));grid.setVerticalSpacing(dp(8));list=grid;}
         else{ListView rows=new ListView(this);rows.setDivider(new android.graphics.drawable.ColorDrawable(bg));rows.setDividerHeight(dp(7));list=rows;}
@@ -408,10 +408,11 @@ public final class MainActivity extends Activity {
         tile.addView(text(label,14,0xffd6e4d5));tile.addView(boldText(value,22,0xfff4f7f1));tile.addView(text(detail,12,0xffb7c8b9));
     }
     private String orderedPaidLabel(Totals t){if(t.orderNames==0)return "0.00 NOK";if(t.orderCostsKnown==0)return "Not recorded";return String.format(Locale.UK,"%,.2f NOK",t.orderedPaid)+(t.orderCostsComplete<t.orderNames?"*":"");}
+    private boolean isBasicLand(JSONObject c){return c.optString("name").trim().matches("(?i)(?:Snow-Covered )?(?:Plains|Island|Swamp|Mountain|Forest|Wastes)");}
     private void updateFilteredSummary(){
         if(orderedSummary==null||current==null)return;
         boolean orderedMode="Ordered".equals(mode),ownedMode="Owned".equals(mode),missingMode="Missing".equals(mode),allMode="All".equals(mode);
-        JSONObject saved=state();JSONArray ca=cards();int count=0,names=0,priced=0,extras=0,known=0,complete=0;double value=0,paid=0;
+        JSONObject saved=state();JSONArray ca=cards();int count=0,names=0,basics=0,priced=0,extras=0,known=0,complete=0;double value=0,paid=0;
         String q=query.toLowerCase(Locale.ROOT);
         for(int j=0;j<ca.length();j++){JSONObject c=ca.optJSONObject(j);if(c==null||!c.optString("name").toLowerCase(Locale.ROOT).contains(q))continue;int copies=0;
             for(int i=0;i<c.optInt("qty");i++){boolean owned=saved.optBoolean(DeckLogic.key(c,i)),ordered=DeckLogic.isOrdered(c,i,saved);
@@ -419,15 +420,15 @@ public final class MainActivity extends Activity {
                 copies++;double price=price(printing(c,i),actual(c,i));if(Double.isFinite(price)){priced++;value+=price;}
             }
             int extra=(allMode||ownedMode?DeckLogic.extra(saved,DeckLogic.extraOwnedKey(c)):0)+(allMode||orderedMode?DeckLogic.extra(saved,DeckLogic.extraOrderedKey(c)):0);
-            extras+=extra;copies+=extra;if(copies==0)continue;count+=copies;names++;
+            extras+=extra;copies+=extra;if(copies==0)continue;count+=copies;names++;if(isBasicLand(c))basics+=copies;
             if(orderedMode){JSONObject e=OrderCosts.known(c,saved);if(e!=null){known++;paid+=e.optDouble("nok");if(e.optBoolean("complete"))complete++;}}
         }
         orderedSummary.setVisibility(View.VISIBLE);orderedSummary.setBackground(round(panel,blend(panel,orderedMode?0xffe8c45a:accent,.6f)));
         filteredMarketLabel.setText(missingMode?"Estimated cost to finish":"Market value");
         orderedMarketText.setTextColor(orderedMode?0xffe8c45a:accent);orderedMarketText.setText(valueLabel(value,priced,count));
-        filteredSecondLabel.setText(orderedMode?"Amount paid":"Copies");
+        filteredSecondLabel.setText(orderedMode?"Amount paid":"Cards");
         orderedPaidText.setText(orderedMode?(names==0?"0.00 NOK":known==0?"Not recorded":String.format(Locale.UK,"%,.2f NOK",paid)+(complete<names?"*":"")):String.valueOf(count));
-        orderedNote.setText(mode+" · "+count+" copies · "+names+" different cards"+(q.isEmpty()?"":" · Search results")+(extras>0?" · "+extras+" extra copies not priced":"")+(priced<count?" · "+priced+"/"+count+" priced":"")+(orderedMode&&complete<names?" · Paid cost incomplete":""));
+        orderedNote.setText((orderedMode?count+" cards · ":"")+(count-basics)+" other cards · "+basics+" basic "+(basics==1?"land":"lands")+(q.isEmpty()?"":" · Search results")+(extras>0?" · "+extras+" extra copies not priced":"")+(priced<count?" · "+priced+"/"+count+" priced":"")+(orderedMode&&complete<names?" · Paid cost incomplete":""));
     }
     private String orderedCardValue(JSONObject c,JSONObject saved){int count=DeckLogic.totalOrdered(c,saved),priced=0;double sum=0;for(int i=0;i<c.optInt("qty");i++)if(DeckLogic.isOrdered(c,i,saved)){double p=price(printing(c,i),actual(c,i));if(Double.isFinite(p)){sum+=p;priced++;}}return valueLabel(sum,priced,count);}
     private String orderedCardPaid(JSONObject c,JSONObject saved){JSONObject e=OrderCosts.known(c,saved);return e==null?"Not recorded":String.format(Locale.UK,"%,.2f NOK",e.optDouble("nok"))+(e.optBoolean("complete")?"":"*");}
