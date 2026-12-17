@@ -24,7 +24,7 @@ final class MoneyLogic {
     static JSONArray history(JSONObject c,JSONObject s){
         JSONArray raw=s.optJSONArray(key(c));if(raw==null||raw.length()==0||raw.length()>500)return null;
         try{JSONArray clean=new JSONArray();BigDecimal total=BigDecimal.ZERO;
-            for(int i=0;i<raw.length();i++){JSONObject e=raw.getJSONObject(i),v=entry(e.getString("amount"),e.getString("currency"),e.getString("rate"));if(nok(e).compareTo(nok(v))!=0)return null;clean.put(v);total=total.add(nok(v));}
+            for(int i=0;i<raw.length();i++){JSONObject e=raw.getJSONObject(i),v=entry(e.getString("amount"),e.getString("currency"),e.getString("rate"));if(nok(e).compareTo(nok(v))!=0)return null;Object copy=e.opt("copy");if(copy instanceof Number){double index=((Number)copy).doubleValue();if(index>=0&&index<c.optInt("qty")&&index==Math.floor(index))v.put("copy",(int)index);}clean.put(v);total=total.add(nok(v));}
             return !s.isNull(DeckLogic.paid(c))&&total.compareTo(BigDecimal.valueOf(s.optDouble(DeckLogic.paid(c))).setScale(2,RoundingMode.HALF_UP))==0?clean:null;
         }catch(Exception e){return null;}
     }

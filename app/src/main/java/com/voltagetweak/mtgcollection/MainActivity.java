@@ -1143,7 +1143,7 @@ public final class MainActivity extends Activity {
             if(fresh==null||copy>=fresh.optInt("qty"))throw new IOException("Card changed. Refresh the collection before recording the purchase.");
             JSONObject saved=DeckLogic.state(deck),actual=DeckLogic.actual(fresh,copy,saved);
             if(!DeckLogic.printKey(expected).equals(DeckLogic.printKey(actual))||!expected.optString("finish","unspecified").equals(actual.optString("finish","unspecified")))throw new IOException("Printing changed on another device. Refresh before saving.");
-            JSONObject patch=PurchaseLogic.patch(fresh,copy,saved,version,"");MoneyLogic.append(patch,fresh,saved,entry);if(ordered){patch.put(DeckLogic.key(fresh,copy),false);patch.put(DeckLogic.orderKey(fresh,copy),true);}OrderCosts.purchase(fresh,saved,patch,entry,ordered);return api.patchOrderSnapshot(deck,patch);
+            JSONObject patch=PurchaseLogic.patch(fresh,copy,saved,version,"");MoneyLogic.append(patch,fresh,saved,entry==null?null:DeckLogic.isWishlist(deck)?new JSONObject(entry.toString()).put("copy",copy):entry);if(ordered){patch.put(DeckLogic.key(fresh,copy),false);patch.put(DeckLogic.orderKey(fresh,copy),true);}OrderCosts.purchase(fresh,saved,patch,entry,ordered);return api.patchOrderSnapshot(deck,patch);
         },row->{replaceDeck(row);if("Missing".equals(mode))mode="All";revealPurchased=card.optString("name");showCollection();info((ordered?"Order saved · ":"Purchase saved · ")+card.optString("name"));if(version!=null)refreshPrices();});
     }
     private void choosePurchasePrinting(String deckId,JSONObject card,int copy,JSONObject selected,MoneyDraft entered,List<String> scanLines,boolean orderedDraft){
