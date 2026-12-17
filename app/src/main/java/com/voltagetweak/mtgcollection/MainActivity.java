@@ -523,6 +523,7 @@ public final class MainActivity extends Activity {
         if(!online||busy||!create&&!DeckLogic.isWishlist(current)){info("Wait for sync before editing a wishlist.");return;}
         String deckId=current==null?"":current.optString("id");CardSheet sheet=new CardSheet(create?"Create wishlist":"Add card to wishlist","Search English paper cards",false);
         EditText title=create?orderText(sheet.content,"Wishlist name",InputType.TYPE_CLASS_TEXT,"Wishlist"):null;
+        if(create)sheet.content.addView(compactButton("Save empty wishlist",()->{if(busy||!sheet.dialog.isShowing())return;String name=title.getText().toString().trim();if(name.isEmpty()||name.length()>200){title.setError("Enter a wishlist name.");return;}sheet.dialog.dismiss();saveWishlistCard(true,deckId,name,null);}));
         EditText query=orderText(sheet.content,"Card name",InputType.TYPE_CLASS_TEXT,"");query.setSingleLine(true);
         TextView notice=text("Find a card, then enter the desired quantity.",13,accent);LinearLayout results=column();
         Button search=button("Search Scryfall",()->{String term=query.getText().toString().trim();if(term.isEmpty()||busy)return;results.removeAllViews();notice.setText("Searching…");
@@ -533,14 +534,14 @@ public final class MainActivity extends Activity {
     }
     private void saveWishlistCard(boolean create,String deckId,String name,JSONObject card){
         if(!online||busy)return;
-        run("Saving wishlist…",()->{if(create){JSONArray list=new JSONArray().put(card);return api.add(Api.obj("title",name,"cards",list,"state",Api.obj("wishlistCards",list)));}
+        run("Saving wishlist…",()->{if(create){JSONArray list=new JSONArray();if(card!=null)list.put(card);return api.add(Api.obj("title",name,"cards",list,"state",Api.obj("wishlistCards",list)));}
             JSONArray latest=api.decks();JSONObject fresh=null;for(int i=0;i<latest.length();i++){JSONObject d=latest.getJSONObject(i);if(deckId.equals(d.optString("id"))){fresh=d;break;}}if(!DeckLogic.isWishlist(fresh))throw new IOException("Wishlist unavailable.");JSONArray list=DeckLogic.addWish(fresh.getJSONArray("cards"),card);return api.patchOrderSnapshot(fresh,Api.obj("wishlistCards",list));
         },row->{replaceDeck(row);query="";mode="All";showCollection();refreshPrices();});
     }
     private void removeWishlistCard(JSONObject card){
-        if(!online||busy||!DeckLogic.isWishlist(current)||cards().length()<=1||!DeckLogic.canRemoveWish(card,state()))return;String deckId=current.optString("id");
+        if(!online||busy||!DeckLogic.isWishlist(current)||!DeckLogic.canRemoveWish(card,state()))return;String deckId=current.optString("id");
         new PrivacyDialogBuilder().setTitle("Remove from wishlist?").setMessage(card.optString("name")).setNegativeButton("Cancel",null).setPositiveButton("Remove",(dialog,which)->run("Removing card…",()->{
-            JSONArray latest=api.decks();JSONObject fresh=null;for(int i=0;i<latest.length();i++){JSONObject d=latest.getJSONObject(i);if(deckId.equals(d.optString("id"))){fresh=d;break;}}if(!DeckLogic.isWishlist(fresh))throw new IOException("Wishlist unavailable.");JSONArray list=fresh.getJSONArray("cards"),out=new JSONArray();JSONObject saved=DeckLogic.state(fresh),target=VendorOrders.card(list,card.optString("name"));if(list.length()<=1||target==null||!DeckLogic.canRemoveWish(target,saved))throw new IOException("Wishlist changed. Sync and retry.");for(int i=0;i<list.length();i++){JSONObject c=list.getJSONObject(i);if(!c.optString("name").equals(target.optString("name")))out.put(c);}
+            JSONArray latest=api.decks();JSONObject fresh=null;for(int i=0;i<latest.length();i++){JSONObject d=latest.getJSONObject(i);if(deckId.equals(d.optString("id"))){fresh=d;break;}}if(!DeckLogic.isWishlist(fresh))throw new IOException("Wishlist unavailable.");JSONArray list=fresh.getJSONArray("cards"),out=new JSONArray();JSONObject saved=DeckLogic.state(fresh),target=VendorOrders.card(list,card.optString("name"));if(target==null||!DeckLogic.canRemoveWish(target,saved))throw new IOException("Wishlist changed. Sync and retry.");for(int i=0;i<list.length();i++){JSONObject c=list.getJSONObject(i);if(!c.optString("name").equals(target.optString("name")))out.put(c);}
             JSONObject patch=Api.obj("wishlistCards",out);for(int i=0;i<target.optInt("qty");i++){patch.put(DeckLogic.key(target,i),false);patch.put(DeckLogic.orderKey(target,i),false);patch.put(DeckLogic.version(target,i),JSONObject.NULL);}patch.put(DeckLogic.extraOwnedKey(target),0);patch.put(DeckLogic.extraOrderedKey(target),0);patch.put(DeckLogic.paid(target),JSONObject.NULL);patch.put(MoneyLogic.key(target),JSONObject.NULL);patch.put(OrderCosts.key(target),JSONObject.NULL);return api.patchOrderSnapshot(fresh,patch);
         },row->{replaceDeck(row);showCollection();refreshPrices();})).show();
     }
@@ -775,7 +776,7 @@ public final class MainActivity extends Activity {
         double estimate=price(meta,v);labels.addView(boldText(Double.isFinite(estimate)?"Est. "+currency(estimate):"Price unavailable",15,accent));sheet.content.addView(preview);
         QuantityControls q=new QuantityControls(sheet.content,card,before,DeckLogic.totalOwned(card,before),DeckLogic.totalOrdered(card,before),online);
         LinearLayout priceContent=column();CurrencyFields paid=new CurrencyFields(priceContent,recordedDraft(card,before),online);
-        java.util.function.BooleanSupplier dirty=()->q.dirty()||paid.dirty();if(online&&DeckLogic.isWishlist(current)&&cards().length()>1&&DeckLogic.canRemoveWish(card,before))sheet.content.addView(compactButton("Remove from wishlist",()->sheet.leave(dirty,()->removeWishlistCard(card))));
+        java.util.function.BooleanSupplier dirty=()->q.dirty()||paid.dirty();if(online&&DeckLogic.isWishlist(current)&&DeckLogic.canRemoveWish(card,before))sheet.content.addView(compactButton("Remove from wishlist",()->sheet.leave(dirty,()->removeWishlistCard(card))));
         if(online&&DeckLogic.owned(card,before)+DeckLogic.ordered(card,before)<qty)sheet.content.addView(button("Record purchase",()->sheet.leave(dirty,()->startPurchase(card,Collections.emptyList()))));
         toolSection(sheet.content,"PRINTING"+(qty>1?"S":""));
         for(int i=0;i<qty;i++){final int copy=i;JSONObject p=actual(card,i);LinearLayout group=toolGroup(sheet.content);group.setPadding(dp(10),dp(5),dp(10),dp(7));

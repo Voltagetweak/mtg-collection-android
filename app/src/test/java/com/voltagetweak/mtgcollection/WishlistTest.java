@@ -12,5 +12,11 @@ public class WishlistTest {
   assertFalse(DeckLogic.canRemoveWish(first,state));assertTrue(DeckLogic.canRemoveWish(second,state));
   try{DeckLogic.addWish(list,first);fail("Duplicate added");}catch(IllegalArgumentException expected){}
  }
+ @Test public void emptyWishlistAndFirstCard()throws Exception{
+  JSONArray empty=new JSONArray();JSONObject row=DeckLogic.validate(Api.obj("title","New wishlist","cards",empty,"state",Api.obj("wishlistCards",empty)));
+  assertTrue(DeckLogic.isWishlist(row));assertEquals(0,DeckLogic.normalizeList(row).getJSONArray("cards").length());
+  assertEquals(1,DeckLogic.addWish(row.getJSONArray("cards"),card("Forest",1)).length());
+  try{DeckLogic.validate(Api.obj("title","Deck","cards",empty,"state",new JSONObject()));fail("Empty deck accepted");}catch(IllegalArgumentException expected){}
+ }
  @Test public void normalDeckUnchanged()throws Exception{JSONObject deck=Api.obj("title","Deck","cards",new JSONArray().put(card("Forest",1)),"state",new JSONObject());assertFalse(DeckLogic.isWishlist(DeckLogic.validate(deck)));}
 }
