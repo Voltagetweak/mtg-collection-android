@@ -26,5 +26,10 @@ public class WishlistTest {
    assertEquals(key,DeckLogic.theme(DeckLogic.state(row)));
   }
  }
+ @Test public void pastedDeckParsing()throws Exception{
+  JSONArray parsed=DeckLogic.parsePasted("Commander\n1 Savra, Queen of the Golgari\nDeck\n1 Sol Ring (CMM) 396\n24 Forest");
+  assertEquals(3,parsed.length());assertTrue(parsed.getJSONObject(0).getBoolean("commander"));assertFalse(parsed.getJSONObject(1).getBoolean("commander"));assertEquals("cmm",parsed.getJSONObject(1).getString("set"));assertEquals(24,parsed.getJSONObject(2).getInt("qty"));
+  try{DeckLogic.parsePasted("Sideboard");fail("Unsupported section accepted");}catch(IllegalArgumentException expected){}
+ }
  @Test public void normalDeckUnchanged()throws Exception{JSONObject deck=Api.obj("title","Deck","cards",new JSONArray().put(card("Forest",1)),"state",new JSONObject());assertFalse(DeckLogic.isWishlist(DeckLogic.validate(deck)));}
 }

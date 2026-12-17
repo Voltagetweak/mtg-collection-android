@@ -31,6 +31,23 @@ final class DeckLogic {
     static String printKey(JSONObject c){return c.optString("set").toLowerCase(Locale.ROOT)+"/"+c.optString("number").toLowerCase(Locale.ROOT);}
     static JSONObject state(JSONObject deck){JSONObject s=deck.optJSONObject("state");return s==null?new JSONObject():s;}
     static int owned(JSONObject card,JSONObject state){int n=0;for(int i=0;i<card.optInt("qty");i++)if(state.optBoolean(key(card,i)))n++;return n;}
+    static JSONArray parsePasted(String raw)throws Exception{
+        if(raw.length()>100000)throw new IllegalArgumentException("Deck list too large.");JSONArray out=new JSONArray();boolean commander=false;int total=0;
+        Pattern line=Pattern.compile("^(\\d+)\\s*[xX]?\\s+(.+?)$"),printing=Pattern.compile("^(.+?)\\s+\\(([A-Za-z0-9]{2,12})\\)\\s+(\\S+)$");
+        for(String source:raw.split("\\r?\\n")){String s=source.trim();if(s.isEmpty()||s.startsWith("//"))continue;String header=s.replaceAll("[\\[\\]:]","").toLowerCase(Locale.ROOT);
+            if(header.equals("commander")||header.equals("commanders")){commander=true;continue;}if(header.equals("deck")||header.equals("main")||header.equals("mainboard")){commander=false;continue;}
+            Matcher m=line.matcher(s);if(!m.matches())throw new IllegalArgumentException("Use quantity and card name: "+s);int qty=Integer.parseInt(m.group(1));if(qty<1||qty>250||(total+=qty)>1000||out.length()>=500)throw new IllegalArgumentException("Deck size or quantity invalid.");
+            String name=m.group(2).trim();Matcher p=printing.matcher(name);JSONObject e=Api.obj("qty",qty,"name",name,"commander",commander);
+            if(p.matches()){e.put("name",p.group(1).trim());e.put("set",p.group(2).toLowerCase(Locale.ROOT));e.put("number",p.group(3));}out.put(e);
+        }if(out.length()==0)throw new IllegalArgumentException("Paste at least one card.");return out;
+    }
+    static JSONObject resolvePasted(JSONObject entry,JSONArray found)throws Exception{
+        String name=entry.getString("name");for(int i=0;i<found.length();i++){JSONObject d=found.getJSONObject(i);if(!name.equalsIgnoreCase(d.optString("name"))||!"en".equals(d.optString("lang")))continue;
+            JSONArray games=d.optJSONArray("games");if(games==null||!games.toString().contains("\"paper\""))continue;
+            if(entry.has("set")&&(!entry.getString("set").equalsIgnoreCase(d.optString("set"))||!entry.getString("number").equalsIgnoreCase(d.optString("collector_number"))))continue;
+            return Api.obj("name",d.getString("name"),"qty",entry.getInt("qty"),"set",d.getString("set"),"number",d.getString("collector_number"),"finish","unspecified","commander",entry.optBoolean("commander"));
+        }throw new IllegalArgumentException("No exact English paper match: "+name);
+    }
     static JSONObject parseForge(String text)throws Exception{String section="",title="Imported deck";JSONArray main=new JSONArray(),commander=new JSONArray();Pattern line=Pattern.compile("^(\\d+) (.+?)\\|([^|]+)\\|\\[([^\\]]+)]$");for(String raw:text.split("\\r?\\n")){String s=raw.trim();if(s.isEmpty())continue;if(s.startsWith("[")&&s.endsWith("]")){section=s.toLowerCase(Locale.ROOT);continue;}if(section.equals("[metadata]")&&s.startsWith("Name="))title=s.substring(5).trim();if(!section.equals("[main]")&&!section.equals("[commander]"))continue;Matcher m=line.matcher(s);if(!m.matches())throw new IllegalArgumentException("Forge card requires a set and collector number: "+s);boolean cmd=section.equals("[commander]");(cmd?commander:main).put(Api.obj("qty",Integer.parseInt(m.group(1)),"name",m.group(2),"set",m.group(3).toLowerCase(Locale.ROOT),"number",m.group(4),"finish","unspecified","commander",cmd));}for(int i=0;i<main.length();i++)commander.put(main.get(i));return validate(Api.obj("title",title,"cards",commander,"state",new JSONObject()));}
     static String theme(JSONObject state){String key=state.optString("listTheme","main");return key.equals("main")||key.equals("auto")||key.equals("C")||(!key.isEmpty()&&key.matches("W?U?B?R?G?"))?key:"main";}
     static boolean isWishlist(JSONObject row){return row!=null&&state(row).optJSONArray("wishlistCards")!=null;}
