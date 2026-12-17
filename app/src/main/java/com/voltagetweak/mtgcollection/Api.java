@@ -52,6 +52,15 @@ final class Api {
     private void requireAal2()throws Exception{if(access==null)throw new IOException("Sign in first");String[] p=access.split("\\.");if(p.length!=3||!"aal2".equals(new JSONObject(new String(Base64.decode(p[1],Base64.URL_SAFE|Base64.NO_WRAP|Base64.NO_PADDING),StandardCharsets.UTF_8)).optString("aal")))throw new AuthRequired();}
     private String token()throws Exception{requireAal2();if(System.currentTimeMillis()+60000>=expiresAt){renew(refresh);}return access;}
     JSONArray decks()throws Exception{JSONArray rows=(JSONArray)request(base+"/rest/v1/mtg_decks?select=id,title,cards,state,updated_at&order=title","GET",null,true,token(),null);for(int i=0;i<rows.length();i++)DeckLogic.normalizeList(rows.getJSONObject(i));return rows;}
+    JSONObject renameList(JSONObject row,String name)throws Exception{
+        String title=name.trim();if(title.isEmpty()||title.length()>200)throw new IllegalArgumentException("Enter a name of 1 to 200 characters.");
+        String stamp=row.getString("updated_at");
+        java.time.Instant old=java.time.OffsetDateTime.parse(stamp).toInstant(),next=java.time.Instant.now();if(next.isBefore(old.plusMillis(1)))next=old.plusMillis(1);
+        String path="/rest/v1/mtg_decks?id=eq."+enc(row.getString("id"))+"&updated_at=eq."+enc(stamp)+"&select=id,title,cards,state,updated_at";
+        Object result=request(base+path,"PATCH",obj("title",title,"updated_at",next.toString()),true,token(),"return=representation");
+        if(!(result instanceof JSONArray)||((JSONArray)result).length()!=1)throw new IOException("Collection changed on another device. Sync and retry.");
+        return DeckLogic.normalizeList(((JSONArray)result).getJSONObject(0));
+    }
     void deleteWishlist(JSONObject row)throws Exception{
         if(row==null)throw new IOException("List unavailable.");
         String path="/rest/v1/mtg_decks?id=eq."+enc(row.getString("id"))+"&updated_at=eq."+enc(row.getString("updated_at"))+"&select=id";

@@ -545,6 +545,21 @@ public final class MainActivity extends Activity {
     private String[] themeKeys(){java.util.ArrayList<String> keys=new java.util.ArrayList<>();keys.add("main");keys.add("auto");keys.add("C");String ids="WUBRG";for(int n=1;n<=5;n++)for(int mask=1;mask<32;mask++){if(Integer.bitCount(mask)!=n)continue;String k="";for(int i=0;i<5;i++)if((mask&(1<<i))!=0)k+=ids.charAt(i);keys.add(k);}return keys.toArray(new String[0]);}
     private String themeLabel(String key){if("main".equals(key))return "Main theme";if("auto".equals(key))return "Automatic (card colors)";if("C".equals(key))return "Colorless";String[] names={"White","Blue","Black","Red","Green"};String label="";for(int i=0;i<5;i++)if(key.indexOf("WUBRG".charAt(i))>=0)label+=(label.isEmpty()?"":" / ")+names[i];return label;}
     private Spinner themePicker(String selected){Spinner picker=new Spinner(this);picker.setContentDescription("List theme");String[] keys=themeKeys(),labels=new String[keys.length];for(int i=0;i<keys.length;i++)labels[i]=themeLabel(keys[i]);picker.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,labels));picker.setSelection(Math.max(0,Arrays.asList(keys).indexOf(selected)));return picker;}
+    private void renameList(){
+        if(!online||busy||current==null)return;
+        JSONObject target=current;String oldTitle=target.optString("title");
+        EditText name=input("List name",InputType.TYPE_CLASS_TEXT);name.setText(oldTitle);name.selectAll();
+        LinearLayout body=column();body.setPadding(dp(20),dp(8),dp(20),dp(8));body.addView(name);
+        AlertDialog dialog=new PrivacyDialogBuilder().setTitle("Rename list").setView(body).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
+        dialog.setOnShowListener(ignored->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String title=name.getText().toString().trim();
+            if(title.isEmpty()||title.length()>200){name.setError("Enter a name of 1 to 200 characters.");return;}
+            if(!online||busy||current==null||!target.optString("id").equals(current.optString("id"))){name.setError("Collection changed. Reopen Rename list.");return;}
+            if(title.equals(oldTitle)){dialog.dismiss();return;}
+            if(!oldTitle.equals(current.optString("title"))){name.setError("The name changed on another device. Reopen Rename list.");return;}
+            JSONObject snapshot=current;dialog.dismiss();run("Renaming list…",()->api.renameList(snapshot,title),row->{replaceDeck(row);showCollection();});
+        }));showProtectedDialog(dialog);
+    }
     private void changeTheme(){if(!online||busy||current==null)return;JSONObject target=current;Spinner picker=themePicker(DeckLogic.theme(state()));new PrivacyDialogBuilder().setTitle("List theme").setView(picker).setNegativeButton("Cancel",null).setPositiveButton("Save",(dialog,which)->{if(busy||current==null||!target.optString("id").equals(current.optString("id")))return;String key=themeKeys()[picker.getSelectedItemPosition()];run("Saving theme…",()->api.patchOrderSnapshot(target,Api.obj("listTheme",key)),row->{replaceDeck(row);showCollection();});}).show();}
     private void openWishlist(boolean create){
         if(!online||busy||!create&&!DeckLogic.isWishlist(current)){info("Wait for sync before editing a wishlist.");return;}
@@ -1006,7 +1021,7 @@ public final class MainActivity extends Activity {
             toolSection(sections,"COLLECTION");LinearLayout collection=toolGroup(sections);
             toolRow(collection,sheet,"sync","Sync collection","Get the latest cloud changes",null,false,()->refresh(true));
             if(current!=null)toolRow(collection,sheet,"price","Update prices","Refresh current market values",null,false,this::refreshPrices);
-            toolRow(collection,sheet,"import","Make a deck","Paste a deck list or import a file",null,false,this::makeDeck);toolRow(collection,sheet,"import","New list","Create a named list of wanted cards",null,false,()->openWishlist(true));if(DeckLogic.isWishlist(current))toolRow(collection,sheet,"import","Add wishlist card","Search for a card to add",null,false,()->openWishlist(false));if(current!=null){toolRow(collection,sheet,"import","List theme","Automatic or custom mana colors",null,false,this::changeTheme);toolRow(collection,sheet,"import","Delete list","Permanently remove this list",null,false,this::deleteWishlist);}
+            toolRow(collection,sheet,"import","Make a deck","Paste a deck list or import a file",null,false,this::makeDeck);toolRow(collection,sheet,"import","New list","Create a named list of wanted cards",null,false,()->openWishlist(true));if(DeckLogic.isWishlist(current))toolRow(collection,sheet,"import","Add wishlist card","Search for a card to add",null,false,()->openWishlist(false));if(current!=null){toolRow(collection,sheet,"import","Rename list","Change the name without changing cards",null,false,this::renameList);toolRow(collection,sheet,"import","List theme","Automatic or custom mana colors",null,false,this::changeTheme);toolRow(collection,sheet,"import","Delete list","Permanently remove this list",null,false,this::deleteWishlist);}
             if(current!=null)toolRow(collection,sheet,"export","Export backup","Save the selected deck and its collection data",null,false,this::exportBackup);
             toolRow(collection,sheet,"offline","Save offline copy","Encrypted, read-only access",null,false,this::saveOffline);
         }
