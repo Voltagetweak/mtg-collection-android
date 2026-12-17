@@ -18,5 +18,13 @@ public class WishlistTest {
   assertEquals(1,DeckLogic.addWish(row.getJSONArray("cards"),card("Forest",1)).length());
   try{DeckLogic.validate(Api.obj("title","Deck","cards",empty,"state",new JSONObject()));fail("Empty deck accepted");}catch(IllegalArgumentException expected){}
  }
+ @Test public void mainThemeDefaultAndOverrides()throws Exception{
+  assertEquals("main",DeckLogic.theme(new JSONObject()));
+  assertEquals("main",DeckLogic.theme(Api.obj("listTheme","invalid")));
+  for(String key:new String[]{"main","auto","BR","C","WUBRG"}){
+   JSONObject row=DeckLogic.validate(Api.obj("title","Wishlist","cards",new JSONArray(),"state",Api.obj("wishlistCards",new JSONArray(),"listTheme",key)));
+   assertEquals(key,DeckLogic.theme(DeckLogic.state(row)));
+  }
+ }
  @Test public void normalDeckUnchanged()throws Exception{JSONObject deck=Api.obj("title","Deck","cards",new JSONArray().put(card("Forest",1)),"state",new JSONObject());assertFalse(DeckLogic.isWishlist(DeckLogic.validate(deck)));}
 }
