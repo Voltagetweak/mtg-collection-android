@@ -52,6 +52,12 @@ final class Api {
     private void requireAal2()throws Exception{if(access==null)throw new IOException("Sign in first");String[] p=access.split("\\.");if(p.length!=3||!"aal2".equals(new JSONObject(new String(Base64.decode(p[1],Base64.URL_SAFE|Base64.NO_WRAP|Base64.NO_PADDING),StandardCharsets.UTF_8)).optString("aal")))throw new AuthRequired();}
     private String token()throws Exception{requireAal2();if(System.currentTimeMillis()+60000>=expiresAt){renew(refresh);}return access;}
     JSONArray decks()throws Exception{JSONArray rows=(JSONArray)request(base+"/rest/v1/mtg_decks?select=id,title,cards,state,updated_at&order=title","GET",null,true,token(),null);for(int i=0;i<rows.length();i++)DeckLogic.normalizeList(rows.getJSONObject(i));return rows;}
+    void deleteWishlist(JSONObject row)throws Exception{
+        if(!DeckLogic.isWishlist(row))throw new IOException("Only wishlists can be deleted.");
+        String path="/rest/v1/mtg_decks?id=eq."+enc(row.getString("id"))+"&updated_at=eq."+enc(row.getString("updated_at"))+"&select=id";
+        Object result=request(base+path,"DELETE",null,true,token(),"return=representation");
+        if(!(result instanceof JSONArray)||((JSONArray)result).length()!=1)throw new IOException("Wishlist changed or unavailable. Sync and retry.");
+    }
     JSONObject patchOrderSnapshot(JSONObject row,JSONObject patch)throws Exception{
         String id=row.getString("id"),stamp=row.getString("updated_at");JSONObject merged=VendorOrders.merge(DeckLogic.state(row),patch);
         java.time.Instant old=java.time.OffsetDateTime.parse(stamp).toInstant(),next=java.time.Instant.now();if(next.isBefore(old.plusMillis(1)))next=old.plusMillis(1);

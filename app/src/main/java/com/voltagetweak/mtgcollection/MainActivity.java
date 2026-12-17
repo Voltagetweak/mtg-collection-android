@@ -538,6 +538,15 @@ public final class MainActivity extends Activity {
             JSONArray latest=api.decks();JSONObject fresh=null;for(int i=0;i<latest.length();i++){JSONObject d=latest.getJSONObject(i);if(deckId.equals(d.optString("id"))){fresh=d;break;}}if(!DeckLogic.isWishlist(fresh))throw new IOException("Wishlist unavailable.");JSONArray list=DeckLogic.addWish(fresh.getJSONArray("cards"),card);return api.patchOrderSnapshot(fresh,Api.obj("wishlistCards",list));
         },row->{replaceDeck(row);query="";mode="All";showCollection();refreshPrices();});
     }
+    private void deleteWishlist(){
+        if(!online||busy||!DeckLogic.isWishlist(current))return;
+        JSONObject target=current;
+        new PrivacyDialogBuilder().setTitle("Are you sure?").setMessage("Permanently delete the wishlist \""+target.optString("title")+"\"? All cards, ownership, purchase and order history in this wishlist will be deleted on every device. This cannot be undone.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Delete",(dialog,which)->{
+                if(!online||busy||current==null||!target.optString("id").equals(current.optString("id")))return;
+                run("Deleting wishlist…",()->{api.deleteWishlist(target);return api.decks();},rows->{adopt(rows);query="";mode="All";showCollection();refreshPrices();});
+            }).show();
+    }
     private void removeWishlistCard(JSONObject card){
         if(!online||busy||!DeckLogic.isWishlist(current)||!DeckLogic.canRemoveWish(card,state()))return;String deckId=current.optString("id");
         new PrivacyDialogBuilder().setTitle("Remove from wishlist?").setMessage(card.optString("name")).setNegativeButton("Cancel",null).setPositiveButton("Remove",(dialog,which)->run("Removing card…",()->{
@@ -970,7 +979,7 @@ public final class MainActivity extends Activity {
             toolSection(sections,"COLLECTION");LinearLayout collection=toolGroup(sections);
             toolRow(collection,sheet,"sync","Sync collection","Get the latest cloud changes",null,false,()->refresh(true));
             if(current!=null)toolRow(collection,sheet,"price","Update prices","Refresh current market values",null,false,this::refreshPrices);
-            toolRow(collection,sheet,"import","Import deck or backup","Forge deck or saved backup",null,false,this::pickImport);toolRow(collection,sheet,"import","New wishlist","Create a named list of wanted cards",null,false,()->openWishlist(true));if(DeckLogic.isWishlist(current))toolRow(collection,sheet,"import","Add wishlist card","Search for a card to add",null,false,()->openWishlist(false));
+            toolRow(collection,sheet,"import","Import deck or backup","Forge deck or saved backup",null,false,this::pickImport);toolRow(collection,sheet,"import","New wishlist","Create a named list of wanted cards",null,false,()->openWishlist(true));if(DeckLogic.isWishlist(current))toolRow(collection,sheet,"import","Add wishlist card","Search for a card to add",null,false,()->openWishlist(false));if(DeckLogic.isWishlist(current))toolRow(collection,sheet,"import","Delete wishlist","Permanently remove this wishlist",null,false,this::deleteWishlist);
             if(current!=null)toolRow(collection,sheet,"export","Export backup","Save the selected deck and its collection data",null,false,this::exportBackup);
             toolRow(collection,sheet,"offline","Save offline copy","Encrypted, read-only access",null,false,this::saveOffline);
         }
