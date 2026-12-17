@@ -223,6 +223,7 @@ public final class MainActivity extends Activity {
     @Override @SuppressWarnings("deprecation") public void onBackPressed(){
         if(busy){info("An operation is in progress. Please finish it first.");return;}
         if(collectionVisible){
+            if(current!=null&&query.isEmpty()&&"All".equals(mode)){goHome();return;}
             if(!query.isEmpty()||!"All".equals(mode)){query="";mode="All";if(list!=null)list.setSelection(0);showCollection();return;}
             new PrivacyDialogBuilder().setTitle("Leave collection?").setMessage("Your saved collection stays intact.").setNegativeButton("Stay",null).setPositiveButton("Leave",(d,w)->moveTaskToBack(true)).show();return;
         }
@@ -319,7 +320,7 @@ public final class MainActivity extends Activity {
         loginVisible=true;updateScreenshotProtection();
     }
     private void showMfa(){collectionVisible=false;loginVisible=false;passwordEntered=false;updateScreenshotProtection();base(true);heading("Authenticator verification");status=text("Enter the six-digit code from your existing authenticator.",15,0xffc3cec4);root.addView(status);EditText otp=input("Six-digit code",InputType.TYPE_CLASS_NUMBER);otp.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});root.addView(otp);root.addView(button("Verify",()->{String code=otp.getText().toString().trim();if(!code.matches("[0-9]{6}")){info("Enter all six digits.");return;}otp.setText("");run("Verifying…",()->{api.verify(factor,code);return api.decks();},d->{decks=d;online=true;offline=false;chooseFirst();showCollection();refreshPrices();});}));root.addView(button("Cancel",()->{signOutLocal();}));}
-    private void chooseFirst(){current=decks.optJSONObject(0);}
+    private void chooseFirst(){current=null;}
     private void adopt(JSONArray data){String id=current==null?"":current.optString("id");decks=data;current=null;for(int i=0;i<data.length();i++){JSONObject d=data.optJSONObject(i);if(d!=null&&d.optString("id").equals(id)){current=d;break;}}if(current==null)chooseFirst();}
     private void replaceDeck(JSONObject row){for(int i=0;i<decks.length();i++)if(decks.optJSONObject(i).optString("id").equals(row.optString("id"))){try{decks.put(i,row);}catch(Exception ignored){}current=row;return;}decks.put(row);current=row;}
     private void refresh(boolean manual){if(!online||busy)return;run("Checking cloud…",api::decks,d->{String before=decks.toString();adopt(d);if(!before.equals(decks.toString())){showCollection();refreshPrices();}else info("Synced · "+now());});}
@@ -349,6 +350,26 @@ public final class MainActivity extends Activity {
         int baseColor=colors.contains("B")?0xff101015:0xff12161b;
         bg=blend(baseColor,tone,.18f);panel=blend(baseColor,tone,.34f);accent=Color.rgb(ar/n,ag/n,ab/n);
     }
+    private void goHome(){if(busy){info("Wait for the current operation to finish.");return;}current=null;query="";mode="All";showCollection();}
+    private void renderHome(){
+        list=null;adapter=null;
+        root.addView(boldText("Your collection",24,0xfff3f5f1));
+        int deckCount=0,wishCount=0;for(int i=0;i<decks.length();i++){if(DeckLogic.isWishlist(decks.optJSONObject(i)))wishCount++;else deckCount++;}
+        root.addView(text(deckCount+" decks · "+wishCount+" wishlists",14,accent));
+        if(online){LinearLayout create=horizontal();half(create,compactButton("New wishlist",()->openWishlist(true)));half(create,compactButton("Import deck",this::pickImport));root.addView(create);}
+        ScrollView scroll=new ScrollView(this);LinearLayout content=column();scroll.addView(content);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        if(decks.length()==0)content.addView(text("No lists yet. Create a wishlist or import a deck.",15,0xffc3cec4));
+        for(boolean wishlist:new boolean[]{false,true}){
+            content.addView(boldText(wishlist?"Wishlists":"Decks",17,accent));
+            boolean any=false;
+            for(int i=0;i<decks.length();i++){JSONObject row=decks.optJSONObject(i);if(row==null||DeckLogic.isWishlist(row)!=wishlist)continue;any=true;
+                JSONArray ca=row.optJSONArray("cards");int total=0;if(ca!=null)for(int j=0;j<ca.length();j++){JSONObject card=ca.optJSONObject(j);if(card!=null)total+=card.optInt("qty");}
+                Button open=button(row.optString("title")+" · "+total+" cards",()->{if(busy)return;current=row;query="";mode="All";showCollection();if(online)refreshPrices();});content.addView(open);
+            }
+            if(!any)content.addView(text(wishlist?"No wishlists yet.":"No decks yet.",13,0xffc3cec4));
+        }
+        updateButton=button("Update available",()->{if(availableUpdate!=null)offerUpdate(availableUpdate);});root.addView(updateButton);updateButtonLabel();checkUpdatesInBackground();if(online&&UpdateAlerts.enabled(this)&&!UpdateAlerts.prefs(this).getBoolean("asked",false))notificationPermission(false);
+    }
     private void showCollection(){
         String deckId=current==null?"":current.optString("id");
         int anchor=list!=null&&deckId.equals(displayedDeck)?list.getFirstVisiblePosition():0;
@@ -359,6 +380,8 @@ public final class MainActivity extends Activity {
         TextView brand=boldText("MTG Collection",19,0xfff3f5f1);top.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
         top.addView(text("v"+BuildConfig.VERSION_NAME,11,accent));Button more=compactButton("Tools",this::menu);LinearLayout.LayoutParams moreP=new LinearLayout.LayoutParams(dp(66),dp(44));moreP.setMargins(dp(8),0,0,0);top.addView(more,moreP);root.addView(top);
         status=text(offline?"Offline · "+offlineAt+" · read-only":"Synced · "+now(),11,accent);status.setPadding(0,0,0,0);status.setMaxLines(2);root.addView(status);
+        if(current==null){renderHome();return;}
+        root.addView(compactButton("Home · All lists",this::goHome));
         Spinner picker=new Spinner(this);picker.setContentDescription("Select deck");
         ArrayList<String> titles=new ArrayList<>();int selected=0;
         for(int i=0;i<decks.length();i++){JSONObject d=decks.optJSONObject(i);titles.add((DeckLogic.isWishlist(d)?"Wishlist · ":"")+d.optString("title"));if(current!=null&&current.optString("id").equals(d.optString("id")))selected=i;}
