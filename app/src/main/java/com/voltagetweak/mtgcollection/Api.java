@@ -53,7 +53,7 @@ final class Api {
     private String token()throws Exception{requireAal2();if(System.currentTimeMillis()+60000>=expiresAt){renew(refresh);}return access;}
     JSONArray decks()throws Exception{JSONArray rows=(JSONArray)request(base+"/rest/v1/mtg_decks?select=id,title,cards,state,updated_at&order=title","GET",null,true,token(),null);for(int i=0;i<rows.length();i++)DeckLogic.normalizeList(rows.getJSONObject(i));return rows;}
     void deleteWishlist(JSONObject row)throws Exception{
-        if(!DeckLogic.isWishlist(row))throw new IOException("Only wishlists can be deleted.");
+        if(row==null)throw new IOException("List unavailable.");
         String path="/rest/v1/mtg_decks?id=eq."+enc(row.getString("id"))+"&updated_at=eq."+enc(row.getString("updated_at"))+"&select=id";
         Object result=request(base+path,"DELETE",null,true,token(),"return=representation");
         if(!(result instanceof JSONArray)||((JSONArray)result).length()!=1)throw new IOException("Wishlist changed or unavailable. Sync and retry.");
