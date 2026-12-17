@@ -31,5 +31,9 @@ public class WishlistTest {
   assertEquals(3,parsed.length());assertTrue(parsed.getJSONObject(0).getBoolean("commander"));assertFalse(parsed.getJSONObject(1).getBoolean("commander"));assertEquals("cmm",parsed.getJSONObject(1).getString("set"));assertEquals(24,parsed.getJSONObject(2).getInt("qty"));
   try{DeckLogic.parsePasted("Sideboard");fail("Unsupported section accepted");}catch(IllegalArgumentException expected){}
  }
+ @Test public void csvImportPreservesNamesAndPrintings()throws Exception{
+  String text=DeckImport.toText("Quantity,Name,Set code,Collector number,Zone\n1,\"Savra, Queen of the Golgari\",RVR,440,Commander\n24,Forest,,,Main");
+  JSONArray parsed=DeckLogic.parsePasted(text);assertEquals(2,parsed.length());assertTrue(parsed.getJSONObject(0).getBoolean("commander"));assertEquals("rvr",parsed.getJSONObject(0).getString("set"));assertEquals("Savra, Queen of the Golgari",parsed.getJSONObject(0).getString("name"));
+ }
  @Test public void normalDeckUnchanged()throws Exception{JSONObject deck=Api.obj("title","Deck","cards",new JSONArray().put(card("Forest",1)),"state",new JSONObject());assertFalse(DeckLogic.isWishlist(DeckLogic.validate(deck)));}
 }
