@@ -187,6 +187,27 @@ public final class MainActivity extends Activity {
     private boolean gridView=true;
     private String revealPurchased="";
     private String displayedDeck="";
+    private boolean listOptionsExpanded=false;
+    private ScrollView listOptionsScroll;
+    private Button listOptionsButton;
+    private TextView compactFilterState;
+    private void updateCompactFilterState(){
+        if(compactFilterState==null)return;
+        ArrayList<String> labels=new ArrayList<>();
+        if(!"All".equals(mode))labels.add(mode);
+        if(!"Deck order".equals(sortMode))labels.add(sortMode);
+        compactFilterState.setText(String.join(" · ",labels));
+        compactFilterState.setVisibility(!listOptionsExpanded&&!labels.isEmpty()?View.VISIBLE:View.GONE);
+    }
+    private void setListOptionsExpanded(boolean expanded){
+        listOptionsExpanded=expanded;
+        if(listOptionsScroll!=null)listOptionsScroll.setVisibility(expanded?View.VISIBLE:View.GONE);
+        if(listOptionsButton!=null){
+            listOptionsButton.setText(expanded?"Hide options":"List options");
+            listOptionsButton.setContentDescription(expanded?"Hide list options":"Show list options");
+        }
+        updateCompactFilterState();
+    }
     private String themeName="";
     private String sortMode="Deck order";
     private TextView boldText(String value,int size,int color){TextView t=text(value,size,color);t.setTypeface(null,Typeface.BOLD);return t;}
@@ -195,7 +216,7 @@ public final class MainActivity extends Activity {
     private Button compactButton(String title,Runnable r){
         Button b=button(title,r);b.setTextSize(13);b.setMinHeight(dp(44));b.setMinimumHeight(dp(44));b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(5),dp(3),dp(5),dp(3));b.setSingleLine(true);b.setEllipsize(android.text.TextUtils.TruncateAt.END);return b;
     }
-    private void toggleView(){if(busy){info("Wait for the current sync, then switch view.");return;}gridView=!gridView;getPreferences(MODE_PRIVATE).edit().putBoolean("grid_view",gridView).apply();showCollection();}
+    private void toggleView(){if(busy){info("Wait for the current sync, then switch view.");return;}gridView=!gridView;listOptionsExpanded=false;getPreferences(MODE_PRIVATE).edit().putBoolean("grid_view",gridView).apply();showCollection();}
     private void editQuantities(JSONObject card,int initialOwned,int initialOrdered){
         if(!online||current==null||busy){info("Wait for sync before changing quantities.");return;}
         String deckId=current.optString("id");JSONObject before=state();
@@ -223,6 +244,7 @@ public final class MainActivity extends Activity {
     @Override @SuppressWarnings("deprecation") public void onBackPressed(){
         if(busy){info("An operation is in progress. Please finish it first.");return;}
         if(collectionVisible){
+            if(current!=null&&listOptionsExpanded){setListOptionsExpanded(false);return;}
             if(current!=null&&query.isEmpty()&&"All".equals(mode)){goHome();return;}
             if(!query.isEmpty()||!"All".equals(mode)){query="";mode="All";if(list!=null)list.setSelection(0);showCollection();return;}
             new PrivacyDialogBuilder().setTitle("Leave collection?").setMessage("Your saved collection stays intact.").setNegativeButton("Stay",null).setPositiveButton("Leave",(d,w)->moveTaskToBack(true)).show();return;
@@ -246,7 +268,7 @@ public final class MainActivity extends Activity {
     private void info(String s){if(status!=null)status.setText(s);}
     private void error(String title,Exception e){if(isFinishing())return;String m=e.getMessage();if(m==null)m="Operation failed";new PrivacyDialogBuilder().setTitle(title).setMessage(m).setPositiveButton("OK",null).show();}
     private <T> void run(String message,Work<T> task,Done<T> done){if(isFinishing())return;if(busy){info("An operation is in progress. Try again when it finishes.");return;}busy=true;int token=generation;info(message);worker.execute(()->{try{T result=task.get();runOnUiThread(()->{if(token!=generation||isFinishing())return;busy=false;try{done.done(result);}catch(Exception e){info("Action failed");error("Action failed",e);}});}catch(Exception e){runOnUiThread(()->{if(token!=generation||isFinishing())return;busy=false;if(e instanceof Api.AuthRequired){clearPrivate();showLogin();info(e.getMessage());}else{info("Not completed — retry when ready");error("Action failed",e);}});}});}
-    private void clearPrivate(){dismissCardSheet();dismissUpdateProgress();if(toolsDialog!=null)toolsDialog.dismiss();availableUpdate=null;checkingUpdates=false;lastUpdateCheck=0;openUpdateRequested=false;updateButton=null;pendingUpdate=null;pendingVersion=null;collectionVisible=false;loginVisible=false;passwordEntered=false;updateScreenshotProtection();generation++;busy=false;online=false;offline=false;current=null;decks=new JSONArray();prints.clear();artCache.evictAll();query="";mode="All";revealPurchased="";displayedDeck="";list=null;adapter=null;marketAt="";offlineAt="";rate=Double.NaN;bg=0xff111815;panel=0xff192820;accent=0xffb5e0a3;}
+    private void clearPrivate(){dismissCardSheet();dismissUpdateProgress();if(toolsDialog!=null)toolsDialog.dismiss();availableUpdate=null;checkingUpdates=false;lastUpdateCheck=0;openUpdateRequested=false;updateButton=null;pendingUpdate=null;pendingVersion=null;collectionVisible=false;loginVisible=false;passwordEntered=false;updateScreenshotProtection();generation++;busy=false;online=false;offline=false;current=null;decks=new JSONArray();prints.clear();artCache.evictAll();query="";mode="All";revealPurchased="";displayedDeck="";listOptionsExpanded=false;listOptionsScroll=null;listOptionsButton=null;compactFilterState=null;list=null;adapter=null;marketAt="";offlineAt="";rate=Double.NaN;bg=0xff111815;panel=0xff192820;accent=0xffb5e0a3;}
     private TextView loginText(String value,int size,int color,boolean bold){
         TextView t=text(value,size,color);t.setGravity(Gravity.CENTER);if(bold)t.setTypeface(null,Typeface.BOLD);return t;
     }
@@ -373,30 +395,53 @@ public final class MainActivity extends Activity {
     private void showCollection(){
         String deckId=current==null?"":current.optString("id");
         int anchor=list!=null&&deckId.equals(displayedDeck)?list.getFirstVisiblePosition():0;
+        if(!deckId.equals(displayedDeck))listOptionsExpanded=false;
         displayedDeck=deckId;
+        listOptionsScroll=null;listOptionsButton=null;compactFilterState=null;
         loginVisible=false;passwordEntered=false;applyTheme();base(false);root.setPadding(dp(10),dp(5),dp(10),dp(5));collectionVisible=true;updateScreenshotProtection();
         root.setFocusableInTouchMode(true);root.requestFocus();
         LinearLayout top=horizontal();top.setGravity(Gravity.CENTER_VERTICAL);
-        TextView brand=boldText("MTG Collection",19,0xfff3f5f1);top.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
-        top.addView(text("v"+BuildConfig.VERSION_NAME,11,accent));Button more=compactButton("Tools",this::menu);LinearLayout.LayoutParams moreP=new LinearLayout.LayoutParams(dp(66),dp(44));moreP.setMargins(dp(8),0,0,0);top.addView(more,moreP);root.addView(top);
+        if(current==null){
+            TextView brand=boldText("MTG Collection",19,0xfff3f5f1);top.addView(brand,new LinearLayout.LayoutParams(0,-2,1));top.addView(text("v"+BuildConfig.VERSION_NAME,11,accent));
+        }else{
+            Button home=compactButton("Home",this::goHome);home.setContentDescription("Home · All lists");top.addView(home,new LinearLayout.LayoutParams(dp(58),dp(44)));
+            TextView title=boldText(current.optString("title"),16,0xfff3f5f1);title.setMaxLines(2);title.setEllipsize(android.text.TextUtils.TruncateAt.END);title.setGravity(Gravity.CENTER_VERTICAL);title.setPadding(dp(8),0,0,0);top.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        }
+        Button more=compactButton("Tools",this::menu);LinearLayout.LayoutParams moreP=new LinearLayout.LayoutParams(dp(62),dp(44));moreP.setMargins(dp(6),0,0,0);top.addView(more,moreP);root.addView(top);
         status=text(offline?"Offline · "+offlineAt+" · read-only":"Synced · "+now(),11,accent);status.setPadding(0,0,0,0);status.setMaxLines(2);root.addView(status);
         if(current==null){renderHome();return;}
-        root.addView(compactButton("Home · All lists",this::goHome));
-        Spinner picker=new Spinner(this);picker.setContentDescription("Select deck");
+        LinearLayout quick=horizontal();quick.setGravity(Gravity.CENTER_VERTICAL);
+        EditText search=input("Find a card…",InputType.TYPE_CLASS_TEXT);search.setText(query);search.setTextSize(15);search.setMinHeight(dp(44));search.setPadding(dp(6),dp(3),dp(6),dp(3));search.setSingleLine(true);quick.addView(search,new LinearLayout.LayoutParams(0,dp(44),1));
+        listOptionsButton=compactButton("List options",()->{
+            if(!listOptionsExpanded){android.view.inputmethod.InputMethodManager keyboard=(android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);if(keyboard!=null)keyboard.hideSoftInputFromWindow(search.getWindowToken(),0);search.clearFocus();root.requestFocus();}
+            setListOptionsExpanded(!listOptionsExpanded);
+        });
+        LinearLayout.LayoutParams optionsP=new LinearLayout.LayoutParams(dp(110),dp(44));optionsP.leftMargin=dp(6);quick.addView(listOptionsButton,optionsP);root.addView(quick);
+        compactFilterState=text("",11,accent);compactFilterState.setPadding(dp(4),0,0,dp(2));root.addView(compactFilterState);
+        // Expanded controls scroll within a bounded area, leaving space for cards even on short screens.
+        listOptionsScroll=new ScrollView(this){
+            @Override protected void onMeasure(int widthSpec,int heightSpec){
+                int cap=dp(Math.max(100,(int)(getResources().getConfiguration().screenHeightDp*.46f)));
+                if(View.MeasureSpec.getMode(heightSpec)!=View.MeasureSpec.UNSPECIFIED)cap=Math.min(cap,View.MeasureSpec.getSize(heightSpec));
+                super.onMeasure(widthSpec,View.MeasureSpec.makeMeasureSpec(Math.max(0,cap),View.MeasureSpec.AT_MOST));
+            }
+        };
+        listOptionsScroll.setFillViewport(false);LinearLayout listOptions=column();listOptionsScroll.addView(listOptions,new ScrollView.LayoutParams(-1,-2));root.addView(listOptionsScroll,new LinearLayout.LayoutParams(-1,-2));
+        Spinner picker=new Spinner(this);picker.setContentDescription("Select deck or wishlist");
         ArrayList<String> titles=new ArrayList<>();int selected=0;
         for(int i=0;i<decks.length();i++){JSONObject d=decks.optJSONObject(i);titles.add((DeckLogic.isWishlist(d)?"Wishlist · ":"")+d.optString("title"));if(current!=null&&current.optString("id").equals(d.optString("id")))selected=i;}
-        picker.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,titles));if(!titles.isEmpty())picker.setSelection(selected);picker.setMinimumHeight(dp(44));root.addView(picker,new LinearLayout.LayoutParams(-1,dp(44)));
+        picker.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,titles));if(!titles.isEmpty())picker.setSelection(selected);picker.setMinimumHeight(dp(44));listOptions.addView(picker,new LinearLayout.LayoutParams(-1,dp(44)));
         picker.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){JSONObject d=decks.optJSONObject(pos);if(d!=null&&!busy&&(current==null||!current.optString("id").equals(d.optString("id")))){current=d;query="";showCollection();if(online)refreshPrices();}else if(busy&&current!=null&&!current.optString("id").equals(d==null?"":d.optString("id"))){for(int j=0;j<decks.length();j++)if(current.optString("id").equals(decks.optJSONObject(j).optString("id"))){picker.setSelection(j);break;}}}});
-        themeText=text(themeName,11,accent);themeText.setPadding(0,0,0,0);root.addView(themeText);themeText.setVisibility(themeName.isEmpty()?View.GONE:View.VISIBLE);
-        summary=boldText("",14,0xfff3f5f1);summary.setPadding(0,dp(2),0,dp(2));root.addView(summary);
-        collectionProgress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);collectionProgress.setMax(1000);collectionProgress.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));collectionProgress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(blend(bg,accent,.16f)));LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(-1,dp(6));pp.setMargins(0,0,0,dp(3));root.addView(collectionProgress,pp);
-        LinearLayout actions=horizontal();half(actions,compactButton("Scan",this::scan));half(actions,compactButton("Statistics",this::showStatistics));half(actions,compactButton("Orders",this::showOrders));Button view=compactButton(gridView?"List":"Grid",this::toggleView);view.setContentDescription(gridView?"Switch to list view":"Switch to grid view");half(actions,view);root.addView(actions);
-        updateButton=button("Update available",()->{if(availableUpdate!=null)offerUpdate(availableUpdate);});root.addView(updateButton);updateButtonLabel();checkUpdatesInBackground();if(online&&UpdateAlerts.enabled(this)&&!UpdateAlerts.prefs(this).getBoolean("asked",false)){notificationPermission(false);}
-        if(current==null){actions.setVisibility(View.GONE);collectionProgress.setVisibility(View.GONE);root.addView(text("No lists yet. Import a Forge deck or create a wishlist from Tools.",16,0xffc3cec4));list=null;return;}if(online&&DeckLogic.isWishlist(current))root.addView(compactButton("Add card to wishlist",()->openWishlist(false)));
-        EditText search=input("Find a card…",InputType.TYPE_CLASS_TEXT);search.setText(query);search.setTextSize(15);search.setMinHeight(dp(44));search.setPadding(dp(6),dp(3),dp(6),dp(3));search.setSingleLine(true);root.addView(search,new LinearLayout.LayoutParams(-1,dp(44)));
+        themeText=text(themeName,11,accent);themeText.setPadding(0,0,0,0);listOptions.addView(themeText);themeText.setVisibility(themeName.isEmpty()?View.GONE:View.VISIBLE);
+        summary=boldText("",14,0xfff3f5f1);summary.setPadding(0,dp(2),0,dp(2));listOptions.addView(summary);
+        collectionProgress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);collectionProgress.setMax(1000);collectionProgress.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));collectionProgress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(blend(bg,accent,.16f)));LinearLayout.LayoutParams pp=new LinearLayout.LayoutParams(-1,dp(6));pp.setMargins(0,0,0,dp(3));listOptions.addView(collectionProgress,pp);
+        LinearLayout actions=horizontal();half(actions,compactButton("Scan",this::scan));half(actions,compactButton("Statistics",this::showStatistics));half(actions,compactButton("Orders",this::showOrders));Button view=compactButton(gridView?"List":"Grid",this::toggleView);view.setContentDescription(gridView?"Switch to list view":"Switch to grid view");half(actions,view);listOptions.addView(actions);
+        if(online&&DeckLogic.isWishlist(current))listOptions.addView(compactButton("Add card to wishlist",()->openWishlist(false)));
         LinearLayout filters=horizontal();Spinner filter=new Spinner(this);filter.setContentDescription("Ownership filter");String[] modes={"All","Missing","Owned","Ordered"};filter.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,modes));filter.setSelection(Arrays.asList(modes).indexOf(mode));half(filters,filter);
-        Spinner sorter=new Spinner(this);sorter.setContentDescription("Sort cards");String[] sorts={"Deck order","Name A–Z","Price high","Price low"};sorter.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,sorts));sorter.setSelection(Arrays.asList(sorts).indexOf(sortMode));half(filters,sorter);root.addView(filters,new LinearLayout.LayoutParams(-1,dp(44)));
-        orderedSummary=column();orderedSummary.setPadding(dp(10),dp(7),dp(10),dp(7));orderedSummary.setBackground(round(panel,blend(panel,0xffe8c45a,.6f)));LinearLayout metrics=horizontal();LinearLayout marketGroup=column(),paidGroup=column();filteredMarketLabel=text("Market value",11,0xffc3cec4);marketGroup.addView(filteredMarketLabel);orderedMarketText=boldText("",15,0xffe8c45a);marketGroup.addView(orderedMarketText);filteredSecondLabel=text("Cards",11,0xffc3cec4);paidGroup.addView(filteredSecondLabel);orderedPaidText=boldText("",15,0xfff3f5f1);paidGroup.addView(orderedPaidText);metrics.addView(marketGroup,new LinearLayout.LayoutParams(0,-2,1));LinearLayout.LayoutParams secondMetric=new LinearLayout.LayoutParams(0,-2,1);secondMetric.leftMargin=dp(10);metrics.addView(paidGroup,secondMetric);orderedSummary.addView(metrics);orderedNote=text("",11,0xffc3cec4);orderedSummary.addView(orderedNote);for(TextView t:Arrays.asList(filteredMarketLabel,orderedMarketText,filteredSecondLabel,orderedPaidText,orderedNote)){t.setIncludeFontPadding(false);t.setPadding(0,dp(1),0,dp(1));}orderedNote.setPadding(0,dp(5),0,0);orderedSummary.setVisibility(View.GONE);LinearLayout.LayoutParams summaryParams=new LinearLayout.LayoutParams(-1,-2);summaryParams.setMargins(0,dp(2),0,dp(8));root.addView(orderedSummary,summaryParams);
+        Spinner sorter=new Spinner(this);sorter.setContentDescription("Sort cards");String[] sorts={"Deck order","Name A–Z","Price high","Price low"};sorter.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,sorts));sorter.setSelection(Arrays.asList(sorts).indexOf(sortMode));half(filters,sorter);listOptions.addView(filters,new LinearLayout.LayoutParams(-1,dp(44)));
+        orderedSummary=column();orderedSummary.setPadding(dp(10),dp(7),dp(10),dp(7));orderedSummary.setBackground(round(panel,blend(panel,0xffe8c45a,.6f)));LinearLayout metrics=horizontal();LinearLayout marketGroup=column(),paidGroup=column();filteredMarketLabel=text("Market value",11,0xffc3cec4);marketGroup.addView(filteredMarketLabel);orderedMarketText=boldText("",15,0xffe8c45a);marketGroup.addView(orderedMarketText);filteredSecondLabel=text("Cards",11,0xffc3cec4);paidGroup.addView(filteredSecondLabel);orderedPaidText=boldText("",15,0xfff3f5f1);paidGroup.addView(orderedPaidText);metrics.addView(marketGroup,new LinearLayout.LayoutParams(0,-2,1));LinearLayout.LayoutParams secondMetric=new LinearLayout.LayoutParams(0,-2,1);secondMetric.leftMargin=dp(10);metrics.addView(paidGroup,secondMetric);orderedSummary.addView(metrics);orderedNote=text("",11,0xffc3cec4);orderedSummary.addView(orderedNote);for(TextView t:Arrays.asList(filteredMarketLabel,orderedMarketText,filteredSecondLabel,orderedPaidText,orderedNote)){t.setIncludeFontPadding(false);t.setPadding(0,dp(1),0,dp(1));}orderedNote.setPadding(0,dp(5),0,0);orderedSummary.setVisibility(View.GONE);LinearLayout.LayoutParams summaryParams=new LinearLayout.LayoutParams(-1,-2);summaryParams.setMargins(0,dp(2),0,dp(8));listOptions.addView(orderedSummary,summaryParams);
+        setListOptionsExpanded(listOptionsExpanded);
+        updateButton=button("Update available",()->{if(availableUpdate!=null)offerUpdate(availableUpdate);});root.addView(updateButton);updateButtonLabel();checkUpdatesInBackground();if(online&&UpdateAlerts.enabled(this)&&!UpdateAlerts.prefs(this).getBoolean("asked",false)){notificationPermission(false);}
         adapter=new CardAdapter();
         if(gridView){GridView grid=new GridView(this);grid.setNumColumns(Math.max(1,Math.min(4,(getResources().getConfiguration().screenWidthDp-20)/158)));grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);grid.setHorizontalSpacing(dp(8));grid.setVerticalSpacing(dp(8));list=grid;}
         else{ListView rows=new ListView(this);rows.setDivider(new android.graphics.drawable.ColorDrawable(bg));rows.setDividerHeight(dp(7));list=rows;}
@@ -404,8 +449,8 @@ public final class MainActivity extends Activity {
         if(!revealPurchased.isEmpty()){for(int i=0;i<adapter.items.size();i++)if(revealPurchased.equals(adapter.items.get(i).optString("name"))){anchor=i;break;}revealPurchased="";}
         if(adapter.getCount()>0&&anchor>0)list.setSelection(Math.min(anchor,adapter.getCount()-1));
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int a,int c,int f){}public void onTextChanged(CharSequence s,int st,int before,int count){query=s.toString();adapter.rebuild();updateFilteredSummary();}public void afterTextChanged(Editable e){}});
-        filter.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){String next=(String)p.getItemAtPosition(pos);if(!mode.equals(next)){mode=next;adapter.rebuild();updateFilteredSummary();list.setSelection(0);}}});
-        sorter.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){String next=(String)p.getItemAtPosition(pos);if(!sortMode.equals(next)){sortMode=next;adapter.rebuild();}}});
+        filter.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){String next=(String)p.getItemAtPosition(pos);if(!mode.equals(next)){mode=next;adapter.rebuild();updateFilteredSummary();updateCompactFilterState();list.setSelection(0);}}});
+        sorter.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int pos,long id){String next=(String)p.getItemAtPosition(pos);if(!sortMode.equals(next)){sortMode=next;adapter.rebuild();updateCompactFilterState();}}});
         updateSummary();
     }
     private String valueLabel(double amount,int priced,int count){if(count==0)return currency(0);if(priced==0)return "Unavailable";return currency(amount)+(priced<count?"*":"");}
