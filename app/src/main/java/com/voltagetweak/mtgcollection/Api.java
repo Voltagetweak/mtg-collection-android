@@ -65,7 +65,7 @@ final class Api {
         if(row==null)throw new IOException("List unavailable.");
         String path="/rest/v1/mtg_decks?id=eq."+enc(row.getString("id"))+"&updated_at=eq."+enc(row.getString("updated_at"))+"&select=id";
         Object result=request(base+path,"DELETE",null,true,token(),"return=representation");
-        if(!(result instanceof JSONArray)||((JSONArray)result).length()!=1)throw new IOException("Wishlist changed or unavailable. Sync and retry.");
+        if(!(result instanceof JSONArray)||((JSONArray)result).length()!=1||!row.getString("id").equals(((JSONArray)result).getJSONObject(0).optString("id")))throw new IOException("List changed or unavailable. Sync and retry.");
     }
     JSONObject patchOrderSnapshot(JSONObject row,JSONObject patch)throws Exception{
         String id=row.getString("id"),stamp=row.getString("updated_at");JSONObject merged=VendorOrders.merge(DeckLogic.state(row),patch);
@@ -80,6 +80,21 @@ final class Api {
     void signOut(){forgetRemember();try{if(access!=null){if(System.currentTimeMillis()+60000>=expiresAt)renew(refresh);auth("/logout?scope=local","POST",obj(),access);}}catch(Exception ignored){}finally{clear();}}
     void clear(){access=null;refresh=null;expiresAt=0;remembered=null;}
     JSONObject scry(String path,JSONObject body)throws Exception{String url=path.startsWith("https://")?path:"https://api.scryfall.com"+path;return (JSONObject)request(url,body==null?"GET":"POST",body,false,null,null);}
+    JSONObject lookupCardNames(String term)throws Exception{
+        try{return scry(CardLookup.namePath(term),null);}catch(HttpFailure e){if(e.status==404)return obj("data",new JSONArray(),"has_more",false);throw e;}
+    }
+    CardLookup.Printings lookupCardPrintings(JSONObject card)throws Exception{
+        ArrayList<JSONObject> cards=new ArrayList<>();Set<String> seen=new HashSet<>();String next=CardLookup.printingPath(card);
+        for(int page=0;!next.isEmpty()&&page<12;page++){
+            JSONObject data;
+            try{data=scry(next,null);}catch(HttpFailure e){if(e.status==404&&page==0){next="";break;}throw e;}
+            JSONArray found=data.optJSONArray("data");
+            if(found!=null)for(int i=0;i<found.length();i++){JSONObject p=found.optJSONObject(i);if(CardLookup.paper(p)&&seen.add(p.optString("id",p.optString("set")+"/"+p.optString("collector_number"))))cards.add(p);}
+            next=data.optBoolean("has_more")?data.optString("next_page"):"";if(!next.isEmpty())Thread.sleep(150);
+        }
+        double rate;try{rate=fx();}catch(Exception ignored){rate=Double.NaN;}
+        return new CardLookup.Printings(cards,!next.isEmpty(),rate);
+    }
     double purchaseFx(String currency)throws Exception{if(!MoneyLogic.CURRENCIES.contains(currency))throw new IOException("Unsupported currency");if("NOK".equals(currency))return 1;return ((JSONObject)request("https://api.frankfurter.dev/v1/latest?base="+currency+"&symbols=NOK","GET",null,false,null,null)).getJSONObject("rates").getDouble("NOK");}
     double fx()throws Exception{return ((JSONObject)request("https://api.frankfurter.dev/v1/latest?base=EUR&symbols=NOK","GET",null,false,null,null)).getJSONObject("rates").getDouble("NOK");}
 }
