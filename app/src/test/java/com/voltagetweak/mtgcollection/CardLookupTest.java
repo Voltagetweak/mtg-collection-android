@@ -12,6 +12,13 @@ public class CardLookupTest {
         String printing=URLDecoder.decode(CardLookup.printingPath(card),"UTF-8");
         assertTrue(printing.contains("unique=prints"));assertTrue(printing.contains("oracleid:12345678-1234-4234-9234-123456789abc game:paper lang:en"));
     }
+    @Test public void suggestionsPrioritizeExactThenPrefixMatches()throws Exception{
+        JSONArray data=new JSONArray();
+        for(String name:Arrays.asList("Ancient Island","Island // Island","Island","Islander"))
+            data.put(Api.obj("name",name,"games",new JSONArray().put("paper"),"lang","en","finishes",new JSONArray().put("nonfoil")));
+        List<JSONObject> result=CardLookup.suggestions(data,"island");
+        assertEquals("Island",result.get(0).getString("name"));assertEquals("Ancient Island",result.get(3).getString("name"));
+    }
     @Test public void finishAvailabilityAndCurrency()throws Exception{
         JSONObject p=new JSONObject("{\"lang\":\"en\",\"games\":[\"paper\"],\"finishes\":[\"foil\"],\"prices\":{\"eur\":\"1.00\",\"eur_foil\":\"2.50\"}}");
         assertTrue(CardLookup.paper(p));assertTrue(Double.isNaN(CardLookup.euro(p,"nonfoil")));

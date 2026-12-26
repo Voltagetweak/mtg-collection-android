@@ -5,12 +5,19 @@ import java.net.URLEncoder;
 import java.io.UnsupportedEncodingException;
 import java.util.*;
 
-/** Standalone, read-only paper card search. No collection state is required. */
+/** Standalone paper card search. Looking up prices does not modify lists. */
 final class CardLookup {
     static String cleanName(String name){return name.replace('"',' ').replace('\\',' ').trim();}
     private static String encode(String value){try{return URLEncoder.encode(value,"UTF-8");}catch(UnsupportedEncodingException e){throw new AssertionError(e);}}
     static String namePath(String name){
         return "/cards/search?unique=cards&order=name&q="+encode("game:paper lang:en name:\""+cleanName(name)+"\"");
+    }
+    static List<JSONObject> suggestions(JSONArray data,String term){
+        ArrayList<JSONObject> items=new ArrayList<>();
+        if(data!=null)for(int i=0;i<data.length();i++){JSONObject p=data.optJSONObject(i);if(paper(p))items.add(p);}
+        String q=cleanName(term).toLowerCase(Locale.ROOT);
+        items.sort(Comparator.comparingInt((JSONObject p)->{String name=p.optString("name").toLowerCase(Locale.ROOT);return name.equals(q)?0:name.startsWith(q)?1:2;}).thenComparing(p->p.optString("name"),String.CASE_INSENSITIVE_ORDER));
+        return items;
     }
     static String printingPath(JSONObject card){
         String id=card.optString("oracle_id");

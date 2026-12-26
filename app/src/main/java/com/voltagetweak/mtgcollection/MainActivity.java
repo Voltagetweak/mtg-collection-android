@@ -26,6 +26,7 @@ public final class MainActivity extends Activity {
     private final Api api=new Api();
     private static final ExecutorService worker=Executors.newSingleThreadExecutor();
     private static final ExecutorService updateWorker=Executors.newSingleThreadExecutor(),updateCheckWorker=Executors.newSingleThreadExecutor();
+    private final ExecutorService priceSearchWorker=Executors.newSingleThreadExecutor();
     private final ExecutorService images=Executors.newFixedThreadPool(2);
     private final Handler timer=new Handler(Looper.getMainLooper());
     private final android.util.LruCache<String,Bitmap> artCache=new android.util.LruCache<String,Bitmap>(16*1024*1024){protected int sizeOf(String k,Bitmap b){return b.getAllocationByteCount();}};
@@ -255,7 +256,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();resumed=true;updateScreenshotProtection();UpdateAlerts.configure(this);if(online){checkUpdatesInBackground();maybeOfferNotifiedUpdate();}if(online&&!busy&&!externalRequest&&getWindow().getDecorView().hasWindowFocus())refresh(false);}
     @Override protected void onPause(){resumed=false;updateScreenshotProtection();super.onPause();}
     @Override protected void onStop(){super.onStop();resumed=false;if(offline){clearPrivate();showLogin();}}
-    @Override protected void onDestroy(){dismissCardSheet();dismissUpdateProgress();if(toolsDialog!=null)toolsDialog.dismiss();generation++;if(sessionPrompt!=null)sessionPrompt.cancel();timer.removeCallbacksAndMessages(null);images.shutdownNow();super.onDestroy();}
+    @Override protected void onDestroy(){dismissCardSheet();dismissUpdateProgress();if(toolsDialog!=null)toolsDialog.dismiss();generation++;if(sessionPrompt!=null)sessionPrompt.cancel();timer.removeCallbacksAndMessages(null);images.shutdownNow();priceSearchWorker.shutdownNow();super.onDestroy();}
     private void purgePhotos(){File dir=new File(getCacheDir(),"scan");File[] files=dir.listFiles();if(files!=null)for(File f:files)f.delete();}
     private int dp(float n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
     private TextView text(String value,int size,int color){TextView t=new TextView(this);t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setPadding(0,dp(4),0,dp(4));return t;}
@@ -969,30 +970,48 @@ public final class MainActivity extends Activity {
     }
     private void showCardPriceSearch(String previous,JSONObject cached){
         if(!online||busy||isFinishing()||isDestroyed())return;
-        CardSheet sheet=new CardSheet("Search cards","Price check · no cards are added",false);
+        CardSheet sheet=new CardSheet("Search cards","Check prices or add an exact printing to a list",false);
         EditText input=orderText(sheet.content,"Card name",InputType.TYPE_CLASS_TEXT,previous);input.setSingleLine(true);input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(200)});
-        TextView notice=text("Find any English paper card to compare printings.",13,accent);LinearLayout results=column();
+        TextView notice=text("Type at least 2 characters to see suggestions.",13,accent);LinearLayout results=column();
+        final int[] revision={0};final Runnable[] delayed={null};final Future<?>[] pending={null};final int session=generation;
+        Runnable cancelSearch=()->{revision[0]++;if(delayed[0]!=null)timer.removeCallbacks(delayed[0]);if(pending[0]!=null)pending[0].cancel(true);};
         java.util.function.Consumer<JSONObject> render=data->{
-            results.removeAllViews();JSONArray found=data.optJSONArray("data");int count=0;
-            if(found!=null)for(int i=0;i<found.length()&&count<40;i++){
-                JSONObject p=found.optJSONObject(i);if(!CardLookup.paper(p))continue;count++;
+            results.removeAllViews();List<JSONObject> found=CardLookup.suggestions(data.optJSONArray("data"),input.getText().toString());int count=0;
+            for(JSONObject p:found){
+                if(count>=20)break;count++;
                 LinearLayout row=horizontal();row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(6),dp(5),dp(6),dp(5));row.setBackground(round(panel,blend(panel,accent,.24f)));
                 ImageView art=new ImageView(this);art.setScaleType(ImageView.ScaleType.FIT_CENTER);art.setContentDescription(p.optString("name")+" artwork");row.addView(art,new LinearLayout.LayoutParams(dp(62),dp(88)));loadArt(art,printingArt(p,"small"));
-                LinearLayout labels=column();labels.setPadding(dp(8),0,0,0);row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));labels.addView(boldText(p.optString("name"),15,0xfff4f7f1));labels.addView(text(p.optString("type_line"),12,0xffc3cec4));labels.addView(text("View prices",13,accent));
+                LinearLayout labels=column();labels.setPadding(dp(8),0,0,0);row.addView(labels,new LinearLayout.LayoutParams(0,-2,1));labels.addView(boldText(p.optString("name"),15,0xfff4f7f1));labels.addView(text(p.optString("type_line"),12,0xffc3cec4));labels.addView(text("View printings & prices",13,accent));
                 row.setContentDescription(p.optString("name")+" · View prices");
-                row.setOnClickListener(v->{if(!online||busy||!sheet.dialog.isShowing())return;String term=input.getText().toString().trim();notice.setText("Loading printings…");
+                row.setOnClickListener(v->{if(!online||busy||!sheet.dialog.isShowing())return;cancelSearch.run();String term=input.getText().toString().trim();notice.setText("Loading printings…");
+                    ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(input.getWindowToken(),0);
                     run("Loading card prices…",()->api.lookupCardPrintings(p),options->{if(!sheet.dialog.isShowing())return;sheet.dialog.dismiss();showPricePrintings(p,options,()->showCardPriceSearch(term,data));info("Price check · "+now());});
                 });results.addView(row);results.addView(new View(this),new LinearLayout.LayoutParams(-1,dp(6)));
             }
-            notice.setText(count==0?"No matching cards.":count+" matching cards. Select one to view prices."+(data.optBoolean("has_more")||(found!=null&&found.length()>40)?" Refine the name for more results.":""));
+            notice.setText(count==0?"No matching cards.":count+" matching "+(count==1?"card":"cards")+". Choose a card." +(data.optBoolean("has_more")||found.size()>20?" Refine the name for more results.":""));
         };
-        Runnable find=()->{String term=CardLookup.cleanName(input.getText().toString());if(term.isEmpty()||busy)return;results.removeAllViews();notice.setText("Searching…");
-            ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(input.getWindowToken(),0);
-            run("Searching Scryfall…",()->api.lookupCardNames(term),data->{if(sheet.dialog.isShowing()){render.accept(data);info("Price check · "+now());}});
+        java.util.function.Consumer<Boolean> search=immediate->{
+            cancelSearch.run();String term=CardLookup.cleanName(input.getText().toString());int request=revision[0];
+            results.removeAllViews();
+            if(term.length()<2){notice.setText("Type at least 2 characters to see suggestions.");return;}
+            notice.setText("Searching…");
+            Runnable work=()->{
+                if(request!=revision[0]||session!=generation||!sheet.dialog.isShowing()||!online)return;
+                pending[0]=priceSearchWorker.submit(()->{
+                    try{JSONObject data=api.lookupCardNames(term);runOnUiThread(()->{
+                        if(session==generation&&request==revision[0]&&sheet.dialog.isShowing()&&online)render.accept(data);
+                    });}catch(Exception e){runOnUiThread(()->{
+                        if(session==generation&&request==revision[0]&&sheet.dialog.isShowing())notice.setText("Search unavailable. Tap the keyboard search button to retry.");
+                    });}
+                });
+            };
+            delayed[0]=work;timer.postDelayed(work,immediate?0:350);
         };
-        sheet.content.addView(button("Search",find));sheet.content.addView(notice);sheet.content.addView(results);
-        input.setOnEditorActionListener((view,action,event)->{if(action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){find.run();return true;}return false;});
+        sheet.content.addView(notice);sheet.content.addView(results);sheet.save.setVisibility(View.GONE);
+        input.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int b,int c){search.accept(false);}public void afterTextChanged(Editable e){}});
+        input.setOnEditorActionListener((view,action,event)->{if(action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){search.accept(true);return true;}return false;});
         if(cached!=null)render.accept(cached);sheet.show(740,.93f);expandPriceSheet(sheet);
+        sheet.dialog.setOnDismissListener(d->{cancelSearch.run();openDialogs.remove(sheet.dialog);if(cardSheet==sheet.dialog)cardSheet=null;});
     }
     private void showPricePrintings(JSONObject card,CardLookup.Printings options,Runnable back){
         showPrintingGallery(card,0,options.cards,Collections.emptyList(),false,()->{},back,p->showPriceDetail(card,p,options,back),true,options.rate,options.partial);
@@ -1003,7 +1022,42 @@ public final class MainActivity extends Activity {
         ImageView image=new ImageView(this);image.setScaleType(ImageView.ScaleType.FIT_CENTER);sheet.content.addView(image,new LinearLayout.LayoutParams(-1,dp(300)));loadArt(image,printingArt(printing,"normal"));
         sheet.content.addView(boldText(CardLookup.prices(printing,options.rate),17,accent));sheet.content.addView(text("Scryfall market estimates per card, excluding shipping and fees.",12,0xffc3cec4));
         sheet.content.addView(marketButton(printing,printing.optString("set"),printing.optString("collector_number"),"View printing"));
-        sheet.close.setText("Back");Runnable returnToGallery=()->{sheet.dialog.dismiss();showPricePrintings(card,options,back);};sheet.close.setOnClickListener(v->returnToGallery.run());sheet.save.setText("Back to printings");sheet.save.setOnClickListener(v->returnToGallery.run());sheet.dialog.setOnCancelListener(d->showPricePrintings(card,options,back));sheet.show(740,.93f);
+        sheet.close.setText("Back");Runnable returnToGallery=()->{sheet.dialog.dismiss();showPricePrintings(card,options,back);};sheet.close.setOnClickListener(v->returnToGallery.run());sheet.save.setText("Add to list");sheet.save.setOnClickListener(v->{if(busy||!online)return;sheet.dialog.dismiss();showPriceAdd(printing,options.rate,()->showPriceDetail(card,printing,options,back),back);});sheet.dialog.setOnCancelListener(d->showPricePrintings(card,options,back));sheet.show(740,.93f);
+    }
+    private void showPriceAdd(JSONObject printing,double lookupRate,Runnable back,Runnable searchBack){
+        if(!online||isFinishing()||isDestroyed())return;
+        CardSheet sheet=new CardSheet("Add to list",printing.optString("name")+" · "+printing.optString("set").toUpperCase(Locale.ROOT)+" #"+printing.optString("collector_number"),true);
+        LinearLayout preview=horizontal();preview.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView art=new ImageView(this);art.setScaleType(ImageView.ScaleType.FIT_CENTER);preview.addView(art,new LinearLayout.LayoutParams(dp(78),dp(110)));loadArt(art,printingArt(printing,"small"));
+        LinearLayout labels=column();labels.setPadding(dp(10),0,0,0);preview.addView(labels,new LinearLayout.LayoutParams(0,-2,1));labels.addView(boldText(printing.optString("set_name"),16,0xfff4f7f1));labels.addView(text(CardLookup.prices(printing,lookupRate),13,accent));sheet.content.addView(preview);
+        ArrayList<JSONObject> destinations=new ArrayList<>();ArrayList<String> titles=new ArrayList<>();titles.add("Choose a list");
+        for(int i=0;i<decks.length();i++){JSONObject row=decks.optJSONObject(i);if(row==null)continue;destinations.add(row);titles.add((DeckLogic.isWishlist(row)?"Wishlist · ":"Deck · ")+row.optString("title"));}
+        sheet.content.addView(text("Destination",13,accent));
+        Spinner destination=new Spinner(this);destination.setContentDescription("Destination list");destination.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,titles));sheet.content.addView(destination,new LinearLayout.LayoutParams(-1,dp(48)));
+        ArrayList<String> finishes=paperFinishes(printing),finishNames=new ArrayList<>();for(String finish:finishes)finishNames.add(finishLabel(finish));
+        sheet.content.addView(text("Finish",13,accent));Spinner finish=new Spinner(this);finish.setContentDescription("Card finish");finish.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,finishNames));sheet.content.addView(finish,new LinearLayout.LayoutParams(-1,dp(48)));
+        EditText quantity=orderText(sheet.content,"Quantity",InputType.TYPE_CLASS_NUMBER,"1");quantity.setFilters(new InputFilter[]{new InputFilter.LengthFilter(3)});quantity.setSelectAllOnFocus(true);
+        TextView message=text(destinations.isEmpty()?"Create a list before adding cards.":"New copies will be marked as needed, not owned or ordered.",13,accent);sheet.content.addView(message);
+        sheet.close.setText("Back");sheet.close.setOnClickListener(v->{if(busy)return;sheet.dialog.dismiss();back.run();});sheet.dialog.setOnCancelListener(d->{if(!busy)back.run();});
+        sheet.save.setText("Add to list");sheet.save.setEnabled(!destinations.isEmpty()&&!finishes.isEmpty());
+        sheet.save.setOnClickListener(v->{
+            if(!online||busy)return;int pos=destination.getSelectedItemPosition()-1,style=finish.getSelectedItemPosition();
+            if(pos<0||pos>=destinations.size()){message.setText("Choose a destination list first.");return;}
+            int qty;try{qty=Integer.parseInt(quantity.getText().toString().trim());if(qty<1||qty>250)throw new NumberFormatException();}catch(NumberFormatException e){quantity.setError("Enter 1 to 250 copies.");return;}
+            if(style<0||style>=finishes.size())return;JSONObject entry;try{entry=ListCardAddition.entry(printing,qty,finishes.get(style));}catch(Exception e){message.setText(e.getMessage());return;}
+            String id=destinations.get(pos).optString("id");message.setText("Saving selected copies. If saving fails, you can retry.");
+            ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(quantity.getWindowToken(),0);
+            run("Adding card to list…",()->api.addCardToList(id,entry),row->{
+                boolean found=false;for(int i=0;i<decks.length();i++){if(id.equals(decks.optJSONObject(i).optString("id"))){decks.put(i,row);found=true;break;}}if(!found)decks.put(row);
+                if(current!=null&&id.equals(current.optString("id"))){current=row;prints.put(DeckLogic.printKey(entry),printing);if(Double.isFinite(lookupRate)&&lookupRate>0)rate=lookupRate;}
+                showCollection();String confirmation="Added "+qty+" × "+entry.optString("name")+" to "+row.optString("title")+".";info(confirmation);
+                if(sheet.dialog.isShowing()){
+                    message.setText(confirmation);destination.setEnabled(false);finish.setEnabled(false);quantity.setEnabled(false);
+                    sheet.save.setText("Continue searching");sheet.save.setOnClickListener(w->{sheet.dialog.dismiss();searchBack.run();});
+                }
+            });
+        });
+        sheet.show(740,.93f);
     }
     private void showPrintingGallery(JSONObject card,int copy,List<JSONObject> options,List<String> scanLines,boolean allowRestore,Runnable restore,Runnable back,java.util.function.Consumer<JSONObject> pick){
         showPrintingGallery(card,copy,options,scanLines,allowRestore,restore,back,pick,false,Double.NaN,false);
@@ -1013,7 +1067,7 @@ public final class MainActivity extends Activity {
         JSONObject selected=priceOnly?null:actual(card,copy);
         Dialog sheet=new Dialog(this);sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout body=column();body.setBackground(sheetBackground());body.setPadding(dp(14),dp(10),dp(14),dp(12));
-        LinearLayout header=horizontal();header.setGravity(Gravity.CENTER_VERTICAL);LinearLayout headings=column();header.addView(headings,new LinearLayout.LayoutParams(0,-2,1));headings.addView(boldText(priceOnly?"Price check":"Choose printing",21,0xfff4f7f1));headings.addView(text(card.optString("name")+(card.optInt("qty")>1?" · Copy "+(copy+1):""),14,accent));Button close=compactButton("Back",()->{sheet.dismiss();back.run();});header.addView(close,new LinearLayout.LayoutParams(dp(64),dp(44)));body.addView(header);
+        LinearLayout header=horizontal();header.setGravity(Gravity.CENTER_VERTICAL);LinearLayout headings=column();header.addView(headings,new LinearLayout.LayoutParams(0,-2,1));headings.addView(boldText("Choose printing",21,0xfff4f7f1));headings.addView(text(card.optString("name")+(card.optInt("qty")>1?" · Copy "+(copy+1):""),14,accent));Button close=compactButton("Back",()->{sheet.dismiss();back.run();});header.addView(close,new LinearLayout.LayoutParams(dp(64),dp(44)));body.addView(header);
         EditText search=input("Search set, code or collector number",InputType.TYPE_CLASS_TEXT);search.setTextSize(14);body.addView(search,new LinearLayout.LayoutParams(-1,dp(48)));
         TextView count=text("",12,0xffb7c8b9);body.addView(count);
         if(allowRestore){Button original=compactButton("Restore Forge · "+card.optString("set").toUpperCase(Locale.ROOT)+" #"+card.optString("number"),()->{sheet.dismiss();restore.run();});body.addView(original,new LinearLayout.LayoutParams(-1,dp(44)));}

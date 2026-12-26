@@ -67,6 +67,18 @@ final class Api {
         Object result=request(base+path,"DELETE",null,true,token(),"return=representation");
         if(!(result instanceof JSONArray)||((JSONArray)result).length()!=1||!row.getString("id").equals(((JSONArray)result).getJSONObject(0).optString("id")))throw new IOException("List changed or unavailable. Sync and retry.");
     }
+    JSONObject addCardToList(String id,JSONObject card)throws Exception{
+        JSONArray latest=decks();JSONObject row=null;
+        for(int i=0;i<latest.length();i++)if(id.equals(latest.getJSONObject(i).optString("id"))){row=latest.getJSONObject(i);break;}
+        if(row==null)throw new IOException("List unavailable. Refresh and choose another list.");
+        JSONObject body=ListCardAddition.patch(row,card);String stamp=row.getString("updated_at");
+        java.time.Instant old=java.time.OffsetDateTime.parse(stamp).toInstant(),next=java.time.Instant.now();if(next.isBefore(old.plusMillis(1)))next=old.plusMillis(1);
+        body.put("updated_at",next.toString());
+        String path="/rest/v1/mtg_decks?id=eq."+enc(id)+"&updated_at=eq."+enc(stamp)+"&select=id,title,cards,state,updated_at";
+        Object result=request(base+path,"PATCH",body,true,token(),"return=representation");
+        if(!(result instanceof JSONArray)||((JSONArray)result).length()!=1||!id.equals(((JSONArray)result).getJSONObject(0).optString("id")))throw new IOException("List changed on another device. Sync and retry.");
+        return DeckLogic.normalizeList(((JSONArray)result).getJSONObject(0));
+    }
     JSONObject patchOrderSnapshot(JSONObject row,JSONObject patch)throws Exception{
         String id=row.getString("id"),stamp=row.getString("updated_at");JSONObject merged=VendorOrders.merge(DeckLogic.state(row),patch);
         java.time.Instant old=java.time.OffsetDateTime.parse(stamp).toInstant(),next=java.time.Instant.now();if(next.isBefore(old.plusMillis(1)))next=old.plusMillis(1);
